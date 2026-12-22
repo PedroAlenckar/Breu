@@ -951,3 +951,261 @@ static func make_window_face_thud() -> AudioStreamWAV:
 			data.encode_s16(i * 2, int(val * 29000.0))
 		return _make_wav(data)
 	)
+
+# =============================================================================
+# ACT 1 (PROLOGUE OFFICE/HALL) & ACT 3 (LOBBY/RAINY STREET) AUDIO
+# =============================================================================
+static func make_office_crt_hum() -> AudioStreamWAV:
+	return _get_or_make("office_crt_hum", func():
+		# Soft warm 90s CRT monitor + quiet office air hum (looped)
+		var duration = 2.0
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 1998
+		var lp = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			lp = lerp(lp, rng.randf_range(-1.0, 1.0), 0.04)
+			var hum60 = sin(t * TAU * 60.0) * 0.25 + sin(t * TAU * 120.0) * 0.18
+			var crt_whine = sin(t * TAU * 3800.0) * 0.035
+			var val = clamp((lp * 0.55 + hum60 + crt_whine) * 0.45, -1.0, 1.0)
+			data.encode_s16(i * 2, int(val * 11000.0))
+		return _make_wav(data, true)
+	)
+
+static func make_keys_jingle() -> AudioStreamWAV:
+	return _get_or_make("keys_jingle", func():
+		# Crisp metallic keys pickup jingle
+		var duration = 0.38
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 2001
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var val = 0.0
+			for kt in [0.0, 0.06, 0.13, 0.20]:
+				if t >= kt:
+					var dt = t - kt
+					var env = exp(-dt * 42.0)
+					var chime = sin(dt * TAU * (2650.0 + kt * 1800.0)) * 0.4 + sin(dt * TAU * (4120.0 + kt * 900.0)) * 0.35 + rng.randf_range(-0.3, 0.3)
+					val += chime * env * 0.45
+			data.encode_s16(i * 2, int(clamp(val, -1.0, 1.0) * 20000.0))
+		return _make_wav(data)
+	)
+
+static func make_elevator_button_beep() -> AudioStreamWAV:
+	return _get_or_make("elevator_btn_beep", func():
+		var duration = 0.16
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var env = exp(-t * 22.0) * min(t / 0.005, 1.0)
+			var val = (sin(t * TAU * 780.0) * 0.55 + sin(t * TAU * 1560.0) * 0.25) * env
+			data.encode_s16(i * 2, int(clamp(val, -1.0, 1.0) * 21000.0))
+		return _make_wav(data)
+	)
+
+static func make_power_blackout_clunk() -> AudioStreamWAV:
+	return _get_or_make("power_blackout_clunk", func():
+		# Massive building breaker trip + winding-down power-loss droop + thunder impact!
+		var duration = 1.65
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 5050
+		var lp = 0.0
+		var phase = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp = lerp(lp, raw, 0.045)
+			var clunk = lp * 3.5 * exp(-t * 14.0)
+			var freq = lerp(120.0, 28.0, clamp(t / 1.35, 0.0, 1.0))
+			phase += TAU * freq / SAMPLE_RATE
+			var droop = sin(phase) * exp(-t * 1.9) * 0.55
+			var val = clamp(clunk + droop, -1.0, 1.0)
+			data.encode_s16(i * 2, int(val * 30000.0))
+		return _make_wav(data)
+	)
+
+static func make_radio_static() -> AudioStreamWAV:
+	return _get_or_make("lobby_radio_static", func():
+		# Soft haunting AM radio static on the empty lobby security desk (looped)
+		var duration = 2.5
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 1999
+		var lp = 0.0
+		var bp = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp = lerp(lp, raw, 0.35)
+			bp = lerp(bp, lp, 0.14)
+			var crackle = (lp - bp) * (0.75 + 0.25 * sin((t / duration) * TAU * 3.0))
+			var carrier = sin(t * TAU * 920.0) * 0.04
+			data.encode_s16(i * 2, int(clamp((crackle * 0.7 + carrier) * 0.65, -1.0, 1.0) * 14000.0))
+		return _make_wav(data, true)
+	)
+
+static func make_open_street_rain() -> AudioStreamWAV:
+	return _get_or_make("open_street_rain", func():
+		# Crisp, wide, atmospheric open-air night rain pouring on wet asphalt outside the building (looped)
+		var duration = 3.5
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 7788
+		var lp1 = 0.0
+		var lp2 = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp1 = lerp(lp1, raw, 0.58) # Airy open rainfall hiss
+			lp2 = lerp(lp2, raw, 0.05) # Deep storm air bed
+			var swell = 0.85 + 0.15 * sin((t / duration) * TAU)
+			var val = clamp((lp1 * 0.55 + lp2 * 1.1) * swell * 0.65, -1.0, 1.0)
+			data.encode_s16(i * 2, int(val * 19000.0))
+		return _make_wav(data, true)
+	)
+
+static func make_paper_rustle() -> AudioStreamWAV:
+	return _get_or_make("paper_rustle", func():
+		# Crisp dry paper sheet rustle when inspecting notes/documents
+		var duration = 0.24
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 4112
+		var lp = 0.0
+		var hp_prev = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp = lerp(lp, raw, 0.45)
+			var hp = lp - hp_prev * 0.72
+			hp_prev = lp
+			var crinkle = (0.55 + 0.45 * sin(t * TAU * 28.0)) * exp(-abs(t - 0.08) * 14.0)
+			data.encode_s16(i * 2, int(clamp(hp * crinkle * 1.4, -1.0, 1.0) * 18000.0))
+		return _make_wav(data)
+	)
+
+static func make_light_switch_click() -> AudioStreamWAV:
+	return _get_or_make("light_switch_click", func():
+		# Crisp tactile plastic/metal switch snap (lamp, radio, breaker)
+		var duration = 0.075
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 5119
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			var c1 = (raw * 0.8 + sin(t * TAU * 1900.0) * 0.4) * exp(-t * 140.0)
+			var c2 = 0.0
+			if t > 0.022:
+				var dt = t - 0.022
+				c2 = (raw * 0.6 + sin(dt * TAU * 2600.0) * 0.45) * exp(-dt * 180.0)
+			data.encode_s16(i * 2, int(clamp((c1 + c2) * 0.9, -1.0, 1.0) * 23000.0))
+		return _make_wav(data)
+	)
+
+static func make_metal_knock() -> AudioStreamWAV:
+	return _get_or_make("metal_knock", func():
+		# Hollow metallic tap (fuse box door, fire extinguisher)
+		var duration = 0.16
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 6223
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			var ring = (sin(t * TAU * 540.0) * 0.5 + sin(t * TAU * 1180.0) * 0.3 + raw * 0.35 * exp(-t * 90.0)) * exp(-t * 28.0)
+			data.encode_s16(i * 2, int(clamp(ring, -1.0, 1.0) * 22000.0))
+		return _make_wav(data)
+	)
+
+static func make_pursuer_guttural_breath() -> AudioStreamWAV:
+	return _get_or_make("pursuer_guttural_breath", func():
+		# Wet, ragged, hollow rasping breath emanating continuously from the Pursuer (looped 3D)
+		var duration = 2.8
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 6609
+		var lp1 = 0.0
+		var lp2 = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp1 = lerp(lp1, raw, 0.22)
+			lp2 = lerp(lp2, lp1, 0.05)
+			var rasp = (lp1 - lp2)
+			# Slow ragged inhale (0.2..1.1s) + wheezing throat rattle exhale (1.3..2.5s)
+			var inh = max(0.0, sin((t - 0.15) / 1.0 * PI)) if (t >= 0.15 and t <= 1.15) else 0.0
+			var exh = max(0.0, sin((t - 1.30) / 1.25 * PI)) if (t >= 1.30 and t <= 2.55) else 0.0
+			var rattle = 0.55 + 0.45 * sin(t * TAU * 23.0 + sin(t * 7.0) * 2.0)
+			var vocal = sin(t * TAU * (78.0 + sin(t * 14.0) * 12.0)) * 0.28 * exh * rattle
+			var val = clamp((rasp * (inh * 0.65 + exh * 1.15 * rattle) + vocal) * 0.85, -1.0, 1.0)
+			data.encode_s16(i * 2, int(val * 24000.0))
+		return _make_wav(data, true)
+	)
+
+static func make_pursuer_metal_scrape() -> AudioStreamWAV:
+	return _get_or_make("pursuer_metal_scrape", func():
+		# Unnerving claws/fingers scraping along iron stair handrails or steel fire door
+		var duration = 1.15
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 7404
+		var lp = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp = lerp(lp, raw, 0.35)
+			var env = sin((t / duration) * PI) * (0.7 + 0.3 * sin(t * TAU * 11.0))
+			var freq = 1120.0 + sin(t * 9.0) * 140.0 - t * 180.0
+			var screech = (sin(t * TAU * freq) * 0.35 + sin(t * TAU * (freq * 1.47)) * 0.25) * (0.55 + 0.45 * abs(lp))
+			var grit = (raw - lp) * 0.45
+			data.encode_s16(i * 2, int(clamp((screech + grit) * env * 0.78, -1.0, 1.0) * 23000.0))
+		return _make_wav(data)
+	)
+
+static func make_pursuer_choking_snarl() -> AudioStreamWAV:
+	return _get_or_make("pursuer_choking_snarl", func():
+		# Deep guttural throat snarl & bone-crack shudder when testing/forcing the door!
+		var duration = 0.95
+		var samples = int(SAMPLE_RATE * duration)
+		var data = PackedByteArray()
+		data.resize(samples * 2)
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 8199
+		var lp = 0.0
+		for i in range(samples):
+			var t = float(i) / SAMPLE_RATE
+			var raw = rng.randf_range(-1.0, 1.0)
+			lp = lerp(lp, raw, 0.14)
+			var env = min(t / 0.06, 1.0) * exp(-t * 2.4)
+			var growl = sin(t * TAU * (64.0 + sin(t * 34.0) * 18.0)) * 0.65
+			var click_bone = raw * 0.9 * exp(-abs(t - 0.18) * 140.0)
+			var val = clamp((growl * (0.6 + 0.4 * sin(t * TAU * 19.0)) + lp * 1.2 + click_bone) * env, -1.0, 1.0)
+			data.encode_s16(i * 2, int(val * 27000.0))
+		return _make_wav(data)
+	)

@@ -69,19 +69,26 @@ var sfx_red_shock: AudioStreamPlayer
 var sfx_intercom_ring: AudioStreamPlayer3D
 var sfx_intercom_static: AudioStreamPlayer3D
 var sfx_short_circuit: AudioStreamPlayer3D
+var sfx_switch_click: AudioStreamPlayer
+var sfx_paper_rustle: AudioStreamPlayer
+var sfx_metal_knock: AudioStreamPlayer
 
 # Props, Fire Door & Antecâmara
-var floor_label: Label3D
-var exit_sign_label: Label3D
+var floor_sign_mesh: MeshInstance3D
+var floor_sign_label: Label3D
+var exit_sign_mesh: MeshInstance3D
 var fire_door_pivot: Node3D
 var fire_door_col_body: StaticBody3D
 var safety_poster_mesh: MeshInstance3D
 var evac_poster_mesh: MeshInstance3D
 var extra_posters: Array[Dictionary] = []
+var arrow_sign_mesh: MeshInstance3D
 var arrow_sign_label: Label3D
 var wet_floor_sign_root: Node3D
 var fuse_box_led_mesh: MeshInstance3D
 var notice_board_label: Label3D
+var notice_glint_mesh: MeshInstance3D
+var clue_glint_meshes: Dictionary = {}
 var extinguisher_root: Node3D
 var intercom_anchor: Node3D
 var lightning_light: OmniLight3D
@@ -94,6 +101,10 @@ var broken_sensor_sparked: bool = false
 var antecamara_light: OmniLight3D
 var back_corridor_door_pivot: Node3D
 var back_door_handle_pivot: Node3D
+var back_door_col_body: StaticBody3D
+var is_top_hall_door_open: bool = false
+var is_top_hall_door_locked: bool = true
+var top_hall_door_target_angle: float = 0.0
 
 var base_unlocked_for_run: bool = false
 var is_fire_door_locked: bool = true
@@ -151,12 +162,16 @@ var anomaly_triggered_action: bool = false
 var secondary_interaction_done: bool = false
 var haunting_kill_triggered: bool = false
 
-# Enigmatic Padlock Clue Spots (4 possible hiding spots per floor)
+# Option C Hybrid Clues (2 Realistic Building Documents + 2 Visual Countable Tally Marks)
 enum ClueSpot { WALL_BLOOD = 0, ANTECAMARA_INSIDE = 1, POSTER_NOTE = 2, WINDOW_FUSE = 3 }
 var clue_groups: Dictionary = {}
 var clue_text_quads: Dictionary = {}
 var active_clue_spot: int = -1
 var active_clue_symbol: String = ""
+var active_clue_digit: int = 0
+var active_clue_is_doc: bool = false
+var active_clue_doc_title: String = ""
+var active_clue_doc_body: String = ""
 var active_clue_phrase: String = ""
 var clue_discovered_already: bool = false
 
@@ -167,6 +182,7 @@ signal ground_floor_escaped()
 signal floor_went_dark_after_visit(floor_num: int)
 signal request_upper_floor_anomaly(target_upper_floor: int)
 signal clue_discovered(symbol: String, phrase: String)
+signal request_read_document(doc_title: String, doc_body: String)
 
 func _ready() -> void:
 	_build_architecture_and_antecamara()
@@ -193,11 +209,17 @@ func setup_floor(p_floor_num: int, p_anomaly: int, p_base_unlocked: bool, p_init
 	broken_sensor_sparked = false
 	
 	is_fire_door_open = false
+	fire_door_target_angle = 0.0
 	is_door_being_forced = false
 	player_inside_antecamara = false
 	antecamara_linger_timer = 0.0
 	back_door_stage = 0
 	back_door_handle_turn_anim = 0.0
+	
+	if fire_door_pivot:
+		fire_door_pivot.rotation = Vector3.ZERO
+	if fire_door_col_body:
+		fire_door_col_body.process_mode = Node.PROCESS_MODE_INHERIT
 	
 	if back_corridor_door_pivot:
 		back_corridor_door_pivot.rotation = Vector3.ZERO
@@ -258,14 +280,20 @@ func set_anomaly_runtime(new_anomaly: int) -> void:
 
 func update_floor_sign_number(p_floor_num: int) -> void:
 	floor_index = p_floor_num
-	if not floor_label:
-		return
-	if p_floor_num == 0:
-		floor_label.text = "TÉRREO\nSAÍDA"
-		floor_label.modulate = Color(0.35, 1.0, 0.45)
-	else:
-		floor_label.text = "%dº\nANDAR" % p_floor_num
-		floor_label.modulate = Color(0.82, 0.80, 0.72)
+	if floor_sign_mesh:
+		var mat = floor_sign_mesh.material_override as StandardMaterial3D
+		if mat:
+			if p_floor_num == 0:
+				mat.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.05, 0.14, 0.07), Color(0.22, 0.42, 0.24))
+			else:
+				mat.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.08, 0.09, 0.09), Color(0.28, 0.30, 0.28))
+	if floor_sign_label:
+		if p_floor_num == 0:
+			floor_sign_label.text = "TÉRREO\nSAÍDA"
+			floor_sign_label.modulate = Color(0.45, 0.96, 0.52)
+		else:
+			floor_sign_label.text = "%dº\nANDAR" % p_floor_num
+			floor_sign_label.modulate = Color(0.84, 0.82, 0.74)
 
 func start_upper_stalker_descent() -> void:
 	if upper_stalker_node:
@@ -289,9 +317,16 @@ func force_lights_off_immediately() -> void:
 	if sfx_hum_mid:
 		sfx_hum_mid.stop()
 
-func can_interact_with_fire_door(player_global_pos: Vector3) -> bool:
-	var local_p = to_local(player_global_pos)
-	return abs(local_p.x) < 1.2 and abs(local_p.y - 0.8) < 1.5 and abs(local_p.z - 2.38) < 1.65
+func can_interact_with_fire_door(player: PlayerController) -> bool:
+	if not player:
+		return false
+	var local_p = to_local(player.global_position)
+	if not (abs(local_p.x) < 1.25 and abs(local_p.y - 0.8) < 1.5 and abs(local_p.z - 2.38) < 1.75):
+		return false
+	# Always allow bracing the door while crouched inside Antecâmara or when Pursuer is forcing it!
+	if is_door_being_forced or (player.is_crouching and player_inside_antecamara and not is_fire_door_open):
+		return true
+	return player.is_looking_at(to_global(Vector3(0.0, 1.15, 2.38)), 2.25, 0.56)
 
 func is_player_hidden_in_blind_spot(player: PlayerController) -> bool:
 	# Option C: Inside Antecâmara, player is hidden from the fire-door wire-glass window
@@ -304,6 +339,10 @@ func is_player_hidden_in_blind_spot(player: PlayerController) -> bool:
 func clear_enigmatic_clues() -> void:
 	active_clue_spot = -1
 	active_clue_symbol = ""
+	active_clue_digit = 0
+	active_clue_is_doc = false
+	active_clue_doc_title = ""
+	active_clue_doc_body = ""
 	active_clue_phrase = ""
 	clue_discovered_already = false
 	for k in clue_groups.keys():
@@ -311,30 +350,135 @@ func clear_enigmatic_clues() -> void:
 		if grp:
 			grp.visible = false
 
-func set_enigmatic_clue(spot: int, symbol: String, enigma_phrase: String) -> void:
+func set_enigmatic_clue(spot: int, symbol: String, digit: int, is_document: bool, doc_title: String, doc_body: String, notebook_summary: String) -> void:
 	active_clue_spot = spot
 	active_clue_symbol = symbol
-	active_clue_phrase = enigma_phrase
+	active_clue_digit = digit
+	active_clue_is_doc = is_document
+	active_clue_doc_title = doc_title
+	active_clue_doc_body = doc_body
+	active_clue_phrase = notebook_summary
 	clue_discovered_already = false
+	if clue_groups.has(spot):
+		var grp = clue_groups[spot] as Node3D
+		var gl = clue_glint_meshes.get(spot)
+		# Hide bloody background smears/handprints for clean realistic paper documents; show glint ONLY for documents!
+		for ch in grp.get_children():
+			if ch == clue_text_quads.get(spot):
+				ch.visible = true
+			elif ch == gl:
+				ch.visible = is_document
+			else:
+				ch.visible = not is_document
+		grp.visible = true
 	if clue_text_quads.has(spot):
 		var quad = clue_text_quads[spot] as MeshInstance3D
 		var mat = StandardMaterial3D.new()
-		mat.albedo_texture = ProceduralTextures.make_blood_handwritten_texture(symbol, enigma_phrase)
+		if is_document:
+			var dtex = ProceduralTextures.make_document_prop_texture(symbol)
+			mat.albedo_texture = dtex
+			mat.emission_enabled = true
+			mat.emission_texture = dtex
+			mat.emission_energy_multiplier = 0.30
+			var qm = QuadMesh.new()
+			qm.size = Vector2(0.40, 0.52)
+			quad.mesh = qm
+			mat.roughness = 0.85
+		else:
+			mat.albedo_texture = ProceduralTextures.make_tally_marks_texture(symbol, digit)
+			var qm = QuadMesh.new()
+			qm.size = Vector2(1.18, 0.78)
+			quad.mesh = qm
+			mat.roughness = 0.35
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		mat.roughness = 0.22
 		quad.material_override = mat
-	if clue_groups.has(spot):
-		(clue_groups[spot] as Node3D).visible = true
 	if spot == ClueSpot.ANTECAMARA_INSIDE:
 		base_unlocked_for_run = true
 		is_fire_door_locked = false
 
-func can_interact_with_intercom(player_global_pos: Vector3) -> bool:
-	if is_ground_floor or anomaly_type != AnomalyType.RINGING_INTERCOM or intercom_answered:
+func get_stairwell_prop_prompt(player: PlayerController) -> String:
+	if not player:
+		return ""
+	var local_p = to_local(player.global_position)
+	if local_p.y > 2.2 or local_p.y < -4.4:
+		return ""
+	# 1. Active Option C Clue on this floor (requires looking toward it!)
+	if active_clue_spot != -1 and clue_groups.has(active_clue_spot):
+		var grp = clue_groups[active_clue_spot] as Node3D
+		if grp.visible and player.is_looking_at(grp.global_position, 2.55, 0.72):
+			return "[E] Ler Documento" if active_clue_is_doc else "[E] Examinar Marcas"
+	# 2. Notice Board on Main Landing
+	if player.is_looking_at(to_global(Vector3(2.15, 1.42, 1.15)), 2.45, 0.72):
+		return "[E] Ler Quadro de Avisos"
+	# 3. Fire Extinguisher
+	if player.is_looking_at(to_global(Vector3(1.45, 0.95, 2.28)), 1.95, 0.78):
+		return "[E] Checar Extintor"
+	# 4. Normal Intercom (when not actively ringing)
+	if not is_ground_floor and anomaly_type != AnomalyType.RINGING_INTERCOM and player.is_looking_at(to_global(Vector3(-2.16, 1.32, 2.02)), 2.1, 0.76):
+		return "[E] Testar Interfone"
+	# 5. Mid-Landing Electrical Fuse Box
+	if not is_ground_floor and player.is_looking_at(to_global(Vector3(1.15, -1.05, -8.74)), 2.25, 0.74):
+		return "[E] Testar Disjuntor"
+	return ""
+
+func try_interact_stairwell_prop(player: PlayerController) -> bool:
+	if not player:
 		return false
-	var local_p = to_local(player_global_pos)
-	return local_p.distance_to(Vector3(-2.16, 1.32, 2.02)) < 1.55
+	var local_p = to_local(player.global_position)
+	if local_p.y > 2.2 or local_p.y < -4.4:
+		return false
+	# 1. Document or Tally Marks Clue
+	if active_clue_spot != -1 and clue_groups.has(active_clue_spot):
+		var grp = clue_groups[active_clue_spot] as Node3D
+		if grp.visible and player.is_looking_at(grp.global_position, 2.55, 0.72):
+			if not clue_discovered_already:
+				clue_discovered_already = true
+				clue_discovered.emit(active_clue_symbol, active_clue_phrase)
+			if active_clue_is_doc:
+				if sfx_paper_rustle:
+					sfx_paper_rustle.play()
+				request_read_document.emit(active_clue_doc_title, active_clue_doc_body)
+			else:
+				if sfx_metal_knock:
+					sfx_metal_knock.pitch_scale = 0.78
+					sfx_metal_knock.play()
+			return true
+	# 2. Notice Board
+	if player.is_looking_at(to_global(Vector3(2.15, 1.42, 1.15)), 2.45, 0.72):
+		if sfx_paper_rustle:
+			sfx_paper_rustle.play()
+		var txt = notice_board_label.text if notice_board_label else _get_story_notice_for_floor(floor_index)
+		request_read_document.emit("QUADRO DE AVISOS — %dº ANDAR" % floor_index, txt)
+		return true
+	# 3. Fire Extinguisher
+	if player.is_looking_at(to_global(Vector3(1.45, 0.95, 2.28)), 1.95, 0.78):
+		if sfx_metal_knock:
+			sfx_metal_knock.pitch_scale = randf_range(0.95, 1.08)
+			sfx_metal_knock.play()
+		return true
+	# 4. Normal Intercom static click
+	if not is_ground_floor and anomaly_type != AnomalyType.RINGING_INTERCOM and player.is_looking_at(to_global(Vector3(-2.16, 1.32, 2.02)), 2.1, 0.76):
+		if sfx_switch_click:
+			sfx_switch_click.play()
+		return true
+	# 5. Mid-Landing Fuse Box Breaker test!
+	if not is_ground_floor and player.is_looking_at(to_global(Vector3(1.15, -1.05, -8.74)), 2.25, 0.74):
+		if sfx_switch_click:
+			sfx_switch_click.play()
+		if anomaly_type != AnomalyType.NONE:
+			if sfx_short_circuit:
+				sfx_short_circuit.play()
+			mid_flicker_time = 0.75
+		else:
+			trigger_mid_sensor(SENSOR_STAY_ON_TIME)
+		return true
+	return false
+
+func can_interact_with_intercom(player: PlayerController) -> bool:
+	if not player or is_ground_floor or anomaly_type != AnomalyType.RINGING_INTERCOM or intercom_answered:
+		return false
+	return player.is_looking_at(to_global(Vector3(-2.16, 1.32, 2.02)), 2.15, 0.72)
 
 func answer_ringing_intercom() -> void:
 	if intercom_answered:
@@ -371,7 +515,49 @@ func unlock_ground_floor_exit() -> void:
 	if sfx_door_creak_shut:
 		sfx_door_creak_shut.pitch_scale = 1.05
 		sfx_door_creak_shut.play()
-	ground_floor_escaped.emit()
+
+func can_interact_with_top_hall_door(player: PlayerController) -> bool:
+	if not player or not is_top_floor:
+		return false
+	return player.is_looking_at(to_global(Vector3(0.0, 1.15, 5.33)), 2.15, 0.58)
+
+func toggle_top_hall_door() -> bool:
+	if not is_top_floor:
+		return false
+	if is_top_hall_door_locked:
+		if sfx_locked_rattle:
+			sfx_locked_rattle.play()
+		return false
+	is_top_hall_door_open = not is_top_hall_door_open
+	top_hall_door_target_angle = deg_to_rad(82.0) if is_top_hall_door_open else 0.0
+	if sfx_door_creak_shut:
+		sfx_door_creak_shut.pitch_scale = 1.04 if is_top_hall_door_open else 0.94
+		sfx_door_creak_shut.play()
+	return true
+
+func slam_and_lock_top_hall_door() -> void:
+	if not is_top_floor:
+		return
+	is_top_hall_door_open = false
+	is_top_hall_door_locked = true
+	top_hall_door_target_angle = 0.0
+	if back_corridor_door_pivot:
+		back_corridor_door_pivot.rotation.y = 0.0
+	if back_door_col_body:
+		back_door_col_body.process_mode = Node.PROCESS_MODE_INHERIT
+	if sfx_door_slam_heavy:
+		sfx_door_slam_heavy.play()
+
+func reset_top_hall_door_for_prologue(unlock_for_prologue: bool) -> void:
+	if not is_top_floor:
+		return
+	is_top_hall_door_open = false
+	is_top_hall_door_locked = not unlock_for_prologue
+	top_hall_door_target_angle = 0.0
+	if back_corridor_door_pivot:
+		back_corridor_door_pivot.rotation.y = 0.0
+	if back_door_col_body:
+		back_door_col_body.process_mode = Node.PROCESS_MODE_INHERIT
 
 func toggle_fire_door(player_is_crouching: bool = false) -> bool:
 	if is_ground_floor:
@@ -443,9 +629,16 @@ func _update_fire_door_swing(delta: float) -> void:
 	fire_door_pivot.rotation.y = move_toward(fire_door_pivot.rotation.y, fire_door_target_angle, delta * deg_to_rad(165.0))
 	if fire_door_col_body:
 		fire_door_col_body.process_mode = Node.PROCESS_MODE_DISABLED if is_fire_door_open else Node.PROCESS_MODE_INHERIT
+	
+	if is_top_floor and back_corridor_door_pivot and back_door_stage < 4:
+		back_corridor_door_pivot.rotation.y = move_toward(back_corridor_door_pivot.rotation.y, top_hall_door_target_angle, delta * deg_to_rad(175.0))
+		if back_door_col_body:
+			back_door_col_body.process_mode = Node.PROCESS_MODE_DISABLED if is_top_hall_door_open else Node.PROCESS_MODE_INHERIT
 
 func _update_antecamara_back_door_tension(delta: float) -> void:
 	if is_ground_floor:
+		return
+	if is_top_floor and not is_top_hall_door_locked:
 		return
 	var player = get_tree().get_first_node_in_group("player") as Node3D
 	if not player:
@@ -744,10 +937,12 @@ func _build_architecture_and_antecamara() -> void:
 			# Upper front wall above doorway lintel (Y from 2.5 to 3.2)
 			_add_static_box(Vector3(4.8, 0.9, 0.2), Vector3(0.0, 2.85, 2.5), concrete_mat)
 	else:
-		# Ground Floor (Térreo) is a closed terminal lobby landing!
+		# Ground Floor (Térreo) is a closed terminal stairwell landing opening directly into Act 3's Lobby!
 		_add_static_box(Vector3(0.2, 3.2, 3.2), Vector3(-2.3, 1.4, 1.1), concrete_mat)
 		_add_static_box(Vector3(0.2, 3.2, 3.2), Vector3(2.3, 1.4, 1.1), concrete_mat)
 		_add_static_box(Vector3(2.2, 3.2, 0.2), Vector3(-1.12, 1.4, -0.1), concrete_mat)
+		# Seal upper front wall between stairwell doorway lintel and Lobby ceiling (Y = 2.35..3.45)
+		_add_static_box(Vector3(4.8, 1.1, 0.2), Vector3(0.0, 2.9, 2.5), concrete_mat)
 	
 	# 2. Front Wall at Z = +2.5 with real doorway opening
 	_add_static_box(Vector3(1.85, FLOOR_HEIGHT, 0.2), Vector3(-1.475, 0.0, 2.5), concrete_mat)
@@ -765,58 +960,88 @@ func _build_architecture_and_antecamara() -> void:
 	add_child(fire_door_col_body)
 	
 	# 3. THE ANTECÂMARA (Empty fire-lock room behind Fire Door: Z from +2.5 to +5.4)
-	_add_static_box(Vector3(3.1, 0.25, 3.0), Vector3(0.0, -0.125, 3.95), concrete_mat)
-	_add_static_box(Vector3(3.1, 0.2, 3.0), Vector3(0.0, 2.55, 3.95), concrete_mat)
-	_add_static_box(Vector3(0.2, 2.6, 3.0), Vector3(-1.45, 1.25, 3.95), concrete_mat)
-	_add_static_box(Vector3(0.2, 2.6, 3.0), Vector3(1.45, 1.25, 3.95), concrete_mat)
-	_add_static_box(Vector3(3.1, 2.6, 0.2), Vector3(0.0, 1.25, 5.45), concrete_mat)
-	
-	antecamara_light = OmniLight3D.new()
-	antecamara_light.position = Vector3(0.0, 2.3, 3.95)
-	antecamara_light.light_color = Color(0.75, 0.55, 0.35) if not is_ground_floor else Color(0.45, 0.95, 0.55)
-	antecamara_light.light_energy = 0.36
-	antecamara_light.omni_range = 3.6
-	antecamara_light.shadow_enabled = false
-	add_child(antecamara_light)
-	
-	# Second Door at the back of the Antecâmara
-	back_corridor_door_pivot = Node3D.new()
-	back_corridor_door_pivot.position = Vector3(-0.55, 0.0, 5.33)
-	add_child(back_corridor_door_pivot)
-	
-	var back_door_mesh = MeshInstance3D.new()
-	var bd_box = BoxMesh.new()
-	bd_box.size = Vector3(1.1, 2.1, 0.08)
-	back_door_mesh.mesh = bd_box
-	back_door_mesh.position = Vector3(0.55, 1.05, 0.0)
-	var bd_mat = StandardMaterial3D.new()
-	bd_mat.albedo_color = Color(0.14, 0.15, 0.16)
-	bd_mat.roughness = 0.85
-	bd_mat.metallic = 0.45
-	back_door_mesh.material_override = bd_mat
-	back_corridor_door_pivot.add_child(back_door_mesh)
-	
-	# Animated Doorknob Handle Pivot (visibly rotates down when something tries to open it!)
-	back_door_handle_pivot = Node3D.new()
-	back_door_handle_pivot.position = Vector3(0.98, 1.0, -0.05)
-	back_corridor_door_pivot.add_child(back_door_handle_pivot)
-	
-	var handle_mesh = MeshInstance3D.new()
-	var h_box = BoxMesh.new()
-	h_box.size = Vector3(0.15, 0.035, 0.09)
-	handle_mesh.mesh = h_box
-	handle_mesh.position = Vector3(-0.06, 0.0, 0.0)
-	handle_mesh.material_override = rail_mat
-	back_door_handle_pivot.add_child(handle_mesh)
-	
-	var back_door_label = Label3D.new()
-	back_door_label.position = Vector3(0.55, 1.48, -0.05)
-	back_door_label.rotation.y = PI
-	back_door_label.pixel_size = 0.0028
-	back_door_label.font_size = 22
-	back_door_label.modulate = Color(0.75, 0.72, 0.65)
-	back_door_label.text = "ACESSO AO ANDAR\n[ TRANCADO ]" if not is_ground_floor else "RUA / SAÍDA"
-	back_corridor_door_pivot.add_child(back_door_label)
+	# Floor 0 (Térreo) stays completely open behind Z = +2.5 so it connects directly into Act 3's Lobby/Portaria!
+	if not is_ground_floor:
+		_add_static_box(Vector3(3.1, 0.25, 3.0), Vector3(0.0, -0.125, 3.95), concrete_mat)
+		_add_static_box(Vector3(3.1, 0.2, 3.0), Vector3(0.0, 2.55, 3.95), concrete_mat)
+		_add_static_box(Vector3(0.2, 2.6, 3.0), Vector3(-1.45, 1.25, 3.95), concrete_mat)
+		_add_static_box(Vector3(0.2, 2.6, 3.0), Vector3(1.45, 1.25, 3.95), concrete_mat)
+		if not is_top_floor:
+			# Floors 9..1 have a solid concrete wall behind the back corridor door
+			_add_static_box(Vector3(3.1, 2.6, 0.2), Vector3(0.0, 1.25, 5.45), concrete_mat)
+		else:
+			# Floor 10 opens through Z = +5.45 directly into Act 1's 10th-Floor Elevator Hall!
+			back_door_col_body = StaticBody3D.new()
+			back_door_col_body.position = Vector3(0.0, 1.05, 5.33)
+			var bdc = CollisionShape3D.new()
+			var bdb = BoxShape3D.new()
+			bdb.size = Vector3(1.1, 2.1, 0.14)
+			bdc.shape = bdb
+			back_door_col_body.add_child(bdc)
+			add_child(back_door_col_body)
+		
+		antecamara_light = OmniLight3D.new()
+		antecamara_light.position = Vector3(0.0, 2.3, 3.95)
+		antecamara_light.light_color = Color(0.75, 0.55, 0.35)
+		antecamara_light.light_energy = 0.36
+		antecamara_light.omni_range = 3.6
+		antecamara_light.shadow_enabled = false
+		add_child(antecamara_light)
+		
+		# Second Door at the back of the Antecâmara
+		back_corridor_door_pivot = Node3D.new()
+		back_corridor_door_pivot.position = Vector3(-0.55, 0.0, 5.33)
+		add_child(back_corridor_door_pivot)
+		
+		var back_door_mesh = MeshInstance3D.new()
+		var bd_box = BoxMesh.new()
+		bd_box.size = Vector3(1.1, 2.1, 0.08)
+		back_door_mesh.mesh = bd_box
+		back_door_mesh.position = Vector3(0.55, 1.05, 0.0)
+		var bd_mat = StandardMaterial3D.new()
+		bd_mat.albedo_color = Color(0.14, 0.15, 0.16)
+		bd_mat.roughness = 0.85
+		bd_mat.metallic = 0.45
+		back_door_mesh.material_override = bd_mat
+		back_corridor_door_pivot.add_child(back_door_mesh)
+		
+		# Animated Doorknob Handle Pivot (visibly rotates down when something tries to open it!)
+		back_door_handle_pivot = Node3D.new()
+		back_door_handle_pivot.position = Vector3(0.98, 1.0, -0.05)
+		back_corridor_door_pivot.add_child(back_door_handle_pivot)
+		
+		var handle_mesh = MeshInstance3D.new()
+		var h_box = BoxMesh.new()
+		h_box.size = Vector3(0.15, 0.035, 0.09)
+		handle_mesh.mesh = h_box
+		handle_mesh.position = Vector3(-0.06, 0.0, 0.0)
+		handle_mesh.material_override = rail_mat
+		back_door_handle_pivot.add_child(handle_mesh)
+		
+		# Physical riveted plaque on the back corridor door (SHADED — never glows in pitch dark!)
+		var bd_plate = MeshInstance3D.new()
+		var bdp_q = QuadMesh.new()
+		bdp_q.size = Vector2(0.56, 0.20)
+		bd_plate.mesh = bdp_q
+		bd_plate.position = Vector3(0.55, 1.48, -0.044)
+		bd_plate.rotation.y = PI
+		var bdp_mat = StandardMaterial3D.new()
+		bdp_mat.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.08, 0.09, 0.09))
+		bdp_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		bd_plate.material_override = bdp_mat
+		back_corridor_door_pivot.add_child(bd_plate)
+		
+		var bd_txt = "HALL — 10º ANDAR\nTRANCADO" if is_top_floor else "ACESSO AO ANDAR\nTRANCADO"
+		ProceduralTextures.create_sign_label(back_corridor_door_pivot, bd_txt, Vector3(0.55, 1.48, -0.050), PI, 20, 0.0020, Color(0.76, 0.74, 0.66), false)
+		
+		if is_top_floor:
+			# Physical metal plaque visible from Act 1 Elevator Hall facing +Z (SHADED!)
+			var hs_plate = MeshInstance3D.new()
+			hs_plate.mesh = bdp_q
+			hs_plate.position = Vector3(0.55, 1.48, 0.044)
+			hs_plate.material_override = bdp_mat
+			back_corridor_door_pivot.add_child(hs_plate)
+			ProceduralTextures.create_sign_label(back_corridor_door_pivot, "ESCADA DE EMERGÊNCIA\n10º ANDAR", Vector3(0.55, 1.48, 0.050), 0.0, 19, 0.0020, Color(0.78, 0.86, 0.78), false)
 	
 	# 4. Main Landing Platform
 	_add_static_box(Vector3(4.4, 0.25, 2.4), Vector3(0.0, -0.125, 1.2), concrete_mat)
@@ -888,9 +1113,13 @@ func _build_lights_and_sensors() -> void:
 	sfx_locked_rattle = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_locked_door_rattle(), 6.0, 14.0, "Stairwell", -1.0)
 	
 	# Back Door Muffled Sounds (behind the inner Antecâmara door!)
-	sfx_back_door_tok = AudioSynth.create_player_3d(back_corridor_door_pivot, AudioSynth.make_back_door_tok(), 5.0, 12.0, "Muffled", 0.0)
-	sfx_back_door_handle = AudioSynth.create_player_3d(back_corridor_door_pivot, AudioSynth.make_handle_turn(), 5.0, 12.0, "Muffled", 1.5)
+	if back_corridor_door_pivot:
+		sfx_back_door_tok = AudioSynth.create_player_3d(back_corridor_door_pivot, AudioSynth.make_back_door_tok(), 5.0, 12.0, "Muffled", 0.0)
+		sfx_back_door_handle = AudioSynth.create_player_3d(back_corridor_door_pivot, AudioSynth.make_handle_turn(), 5.0, 12.0, "Muffled", 1.5)
 	sfx_red_shock = AudioSynth.create_player(self, AudioSynth.make_red_light_shock_sting(), "Scare", 1.5)
+	sfx_switch_click = AudioSynth.create_player(self, AudioSynth.make_light_switch_click(), "Master", -2.0)
+	sfx_paper_rustle = AudioSynth.create_player(self, AudioSynth.make_paper_rustle(), "Master", -1.5)
+	sfx_metal_knock = AudioSynth.create_player(self, AudioSynth.make_metal_knock(), "Stairwell", -1.0)
 	
 	if is_ground_floor:
 		return
@@ -1068,45 +1297,60 @@ func _build_props_and_decorations() -> void:
 		bar_mesh.material_override = barmat
 		fire_door_pivot.add_child(bar_mesh)
 	
-	# Floor Number Sign
+	# Floor Number Sign (Physical riveted metal plaque + shaded industrial typography!)
 	var sign_plate = MeshInstance3D.new()
 	var sbox = BoxMesh.new()
-	sbox.size = Vector3(0.65, 0.45, 0.03)
+	sbox.size = Vector3(0.65, 0.40, 0.03)
 	sign_plate.mesh = sbox
 	sign_plate.position = Vector3(-1.3, 1.55, 2.38)
 	var sp_mat = StandardMaterial3D.new()
-	sp_mat.albedo_color = Color(0.08, 0.10, 0.09)
+	sp_mat.albedo_color = Color(0.08, 0.09, 0.09)
 	sign_plate.material_override = sp_mat
 	add_child(sign_plate)
 	
-	floor_label = Label3D.new()
-	floor_label.position = Vector3(-1.3, 1.55, 2.35)
-	floor_label.rotation.y = PI
-	floor_label.pixel_size = 0.0045
-	floor_label.font_size = 38
-	floor_label.outline_size = 6
-	floor_label.text = "10º\nANDAR"
-	add_child(floor_label)
+	floor_sign_mesh = MeshInstance3D.new()
+	var fsq = QuadMesh.new()
+	fsq.size = Vector2(0.62, 0.36)
+	floor_sign_mesh.mesh = fsq
+	floor_sign_mesh.position = Vector3(-1.3, 1.55, 2.358)
+	floor_sign_mesh.rotation.y = PI
+	var fs_mat = StandardMaterial3D.new()
+	fs_mat.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.08, 0.09, 0.09), Color(0.28, 0.30, 0.28))
+	fs_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	fs_mat.roughness = 0.85
+	floor_sign_mesh.material_override = fs_mat
+	add_child(floor_sign_mesh)
 	
-	# Emergency Exit Box & Air Vent Grate
+	floor_sign_label = ProceduralTextures.create_sign_label(self, "10º\nANDAR", Vector3(-1.3, 1.55, 2.352), PI, 34, 0.0034, Color(0.84, 0.82, 0.74), false)
+	
+	# Emergency Exit Box (Backlit green box + crisp industrial typography!) & Air Vent Grate
 	var exit_box = MeshInstance3D.new()
 	var ebox = BoxMesh.new()
-	ebox.size = Vector3(0.76, 0.17, 0.04)
+	ebox.size = Vector3(0.76, 0.22, 0.04)
 	exit_box.mesh = ebox
 	exit_box.position = Vector3(1.3, 1.85, 2.38)
 	var eb_mat = StandardMaterial3D.new()
-	eb_mat.albedo_color = Color(0.05, 0.18, 0.07)
+	eb_mat.albedo_color = Color(0.05, 0.14, 0.06)
 	exit_box.material_override = eb_mat
 	add_child(exit_box)
 	
-	exit_sign_label = Label3D.new()
-	exit_sign_label.position = Vector3(1.3, 1.85, 2.35)
-	exit_sign_label.rotation.y = PI
-	exit_sign_label.pixel_size = 0.0022
-	exit_sign_label.font_size = 22
-	exit_sign_label.modulate = Color(0.35, 0.95, 0.45)
-	exit_sign_label.text = "SAÍDA DE EMERGÊNCIA"
-	add_child(exit_sign_label)
+	exit_sign_mesh = MeshInstance3D.new()
+	var esq = QuadMesh.new()
+	esq.size = Vector2(0.72, 0.19)
+	exit_sign_mesh.mesh = esq
+	exit_sign_mesh.position = Vector3(1.3, 1.85, 2.355)
+	exit_sign_mesh.rotation.y = PI
+	var es_tex = ProceduralTextures.make_metal_plate_bg_texture(Color(0.04, 0.22, 0.08), Color(0.16, 0.42, 0.18))
+	var es_mat = StandardMaterial3D.new()
+	es_mat.albedo_texture = es_tex
+	es_mat.emission_enabled = true
+	es_mat.emission_texture = es_tex
+	es_mat.emission_energy_multiplier = 0.75
+	es_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	exit_sign_mesh.material_override = es_mat
+	add_child(exit_sign_mesh)
+	
+	ProceduralTextures.create_sign_label(self, "SAÍDA DE EMERGÊNCIA", Vector3(1.3, 1.85, 2.349), PI, 22, 0.0020, Color(0.72, 1.0, 0.76), true)
 	
 	var vent_frame = MeshInstance3D.new()
 	var vf_box = BoxMesh.new()
@@ -1185,24 +1429,81 @@ func _build_props_and_decorations() -> void:
 	safety_poster_mesh.material_override = pmat
 	add_child(safety_poster_mesh)
 	
+	# Rich Cork Bulletin Board with red header bar, multiple pinned notes, small wall sconce light & PS1 glint!
 	var board_frame = MeshInstance3D.new()
 	var bf_box = BoxMesh.new()
-	bf_box.size = Vector3(0.03, 0.58, 0.78)
+	bf_box.size = Vector3(0.05, 0.72, 1.02)
 	board_frame.mesh = bf_box
 	board_frame.position = Vector3(2.19, 1.45, 1.15)
 	var wood_mat = StandardMaterial3D.new()
-	wood_mat.albedo_color = Color(0.24, 0.16, 0.10)
+	wood_mat.albedo_color = Color(0.24, 0.15, 0.09)
 	board_frame.material_override = wood_mat
 	add_child(board_frame)
 	
-	notice_board_label = Label3D.new()
-	notice_board_label.position = Vector3(2.16, 1.45, 1.15)
-	notice_board_label.rotation.y = -PI * 0.5
-	notice_board_label.pixel_size = 0.0022
-	notice_board_label.font_size = 20
-	notice_board_label.modulate = Color(0.85, 0.82, 0.75)
-	notice_board_label.text = "AVISO AOS MORADORES\n\nViu algo no andar?\nVolte ao andar de cima\ne espere a luz apagar."
-	add_child(notice_board_label)
+	# Cork backing inside frame
+	var cork_mesh = MeshInstance3D.new()
+	var cork_q = QuadMesh.new()
+	cork_q.size = Vector2(0.92, 0.62)
+	cork_mesh.mesh = cork_q
+	cork_mesh.position = Vector3(2.162, 1.45, 1.15)
+	cork_mesh.rotation.y = -PI * 0.5
+	var cork_mat = StandardMaterial3D.new()
+	cork_mat.albedo_color = Color(0.38, 0.25, 0.15)
+	cork_mat.roughness = 0.95
+	cork_mesh.material_override = cork_mat
+	add_child(cork_mesh)
+	
+	# Red "AVISOS" top header strip on the bulletin board
+	var hdr_mesh = MeshInstance3D.new()
+	var hdr_q = QuadMesh.new()
+	hdr_q.size = Vector2(0.90, 0.10)
+	hdr_mesh.mesh = hdr_q
+	hdr_mesh.position = Vector3(2.156, 1.70, 1.15)
+	hdr_mesh.rotation.y = -PI * 0.5
+	hdr_mesh.material_override = red_metal_mat
+	add_child(hdr_mesh)
+	ProceduralTextures.create_sign_label(self, "QUADRO DE AVISOS", Vector3(2.150, 1.70, 1.15), -PI * 0.5, 18, 0.0018, Color(0.95, 0.92, 0.85), false)
+	
+	# Main pinned notice sheet
+	var board_paper = MeshInstance3D.new()
+	var bp_q = QuadMesh.new()
+	bp_q.size = Vector2(0.56, 0.42)
+	board_paper.mesh = bp_q
+	board_paper.position = Vector3(2.155, 1.38, 1.06)
+	board_paper.rotation.y = -PI * 0.5
+	var bp_mat = StandardMaterial3D.new()
+	bp_mat.albedo_color = Color(0.82, 0.78, 0.66)
+	bp_mat.roughness = 0.88
+	board_paper.material_override = bp_mat
+	add_child(board_paper)
+	
+	# Tilted yellow post-it & side memo pinned beside the main sheet
+	var postit = MeshInstance3D.new()
+	var pi_q = QuadMesh.new()
+	pi_q.size = Vector2(0.16, 0.16)
+	postit.mesh = pi_q
+	postit.position = Vector3(2.152, 1.48, 1.48)
+	postit.rotation = Vector3(deg_to_rad(8.0), -PI * 0.5, 0.0)
+	var pi_mat = StandardMaterial3D.new()
+	pi_mat.albedo_color = Color(0.88, 0.78, 0.24)
+	postit.material_override = pi_mat
+	add_child(postit)
+	
+	# Red push-pins
+	for pz in [1.06, 1.48]:
+		var pin_mesh = MeshInstance3D.new()
+		var pin_sph = SphereMesh.new()
+		pin_sph.radius = 0.016
+		pin_sph.height = 0.032
+		pin_mesh.mesh = pin_sph
+		pin_mesh.position = Vector3(2.148, 1.56, pz)
+		pin_mesh.material_override = red_metal_mat
+		add_child(pin_mesh)
+	
+	# Classic PS1 glint on the Bulletin Board (NO fixed wall lamp so pitch-black darkness stays 100% pitch black!)
+	notice_glint_mesh = ProceduralTextures.create_ps1_glint_node(self, Vector3(2.11, 1.45, 1.06), 0.11)
+	
+	notice_board_label = ProceduralTextures.create_sign_label(self, "AVISO AOS MORADORES\n\nViu algo no andar?\nVolte ao andar de cima\ne espere a luz apagar.", Vector3(2.149, 1.38, 1.06), -PI * 0.5, 16, 0.0017, Color(0.14, 0.13, 0.11), false, true)
 	
 	# 5. NEW LIVED-IN BUILDING DECORATIONS (Gives life & visual landmarks to every floor!)
 	# 5a. Yellow "CUIDADO / PISO MOLHADO" Caution A-Frame Sign in corner of Main Landing (tips over in Anomaly #7!)
@@ -1267,36 +1568,46 @@ func _build_props_and_decorations() -> void:
 		kp_box.material_override = slat_mat
 		add_child(kp_box)
 		
-		var order_note = Label3D.new()
-		order_note.position = Vector3(1.32, 1.35, 2.35)
-		order_note.rotation.y = PI
-		order_note.pixel_size = 0.0025
-		order_note.font_size = 24
-		order_note.modulate = Color(0.92, 0.86, 0.72)
-		order_note.text = "SENHA DO TÉRREO\n\n1º: ◈    2º: ✕\n3º: ☾    4º: ▲\n\n(Procure os símbolos\npelos andares acima)"
-		add_child(order_note)
+		var order_plate = MeshInstance3D.new()
+		var op_q = QuadMesh.new()
+		op_q.size = Vector2(0.62, 0.48)
+		order_plate.mesh = op_q
+		order_plate.position = Vector3(1.32, 1.35, 2.362)
+		order_plate.rotation.y = PI
+		var op_mat = StandardMaterial3D.new()
+		op_mat.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.08, 0.09, 0.09))
+		op_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		order_plate.material_override = op_mat
+		add_child(order_plate)
+		
+		ProceduralTextures.create_sign_label(self, "TRAVA DO TÉRREO\n\n1º: ◈    2º: ✕\n3º: ☾    4º: ▲\n\n(Procure os 4 setores)", Vector3(1.32, 1.35, 2.354), PI, 20, 0.0020, Color(0.86, 0.82, 0.70), false, true)
 		return
 	
-	# 5c. Directional "↓ SAÍDA" Sign on the Center Concrete Divider Pillar facing Flight 1 (flips UP in Anomaly #7!)
+	# 5c. Directional "↓ SAÍDA" Sign on Center Concrete Pillar facing Flight 1 (flips UP in Anomaly #7!)
 	var arrow_plate = MeshInstance3D.new()
 	var ap_box = BoxMesh.new()
-	ap_box.size = Vector3(0.32, 0.22, 0.03)
+	ap_box.size = Vector3(0.38, 0.22, 0.03)
 	arrow_plate.mesh = ap_box
 	arrow_plate.position = Vector3(-0.15, 0.95, -0.02)
 	arrow_plate.rotation.y = -PI * 0.5
 	var ap_mat = StandardMaterial3D.new()
-	ap_mat.albedo_color = Color(0.06, 0.22, 0.10)
+	ap_mat.albedo_color = Color(0.06, 0.18, 0.08)
 	arrow_plate.material_override = ap_mat
 	add_child(arrow_plate)
 	
-	arrow_sign_label = Label3D.new()
-	arrow_sign_label.position = Vector3(-0.17, 0.95, -0.02)
-	arrow_sign_label.rotation.y = -PI * 0.5
-	arrow_sign_label.pixel_size = 0.0028
-	arrow_sign_label.font_size = 26
-	arrow_sign_label.modulate = Color(0.42, 0.95, 0.50)
-	arrow_sign_label.text = "↓ SAÍDA"
-	add_child(arrow_sign_label)
+	arrow_sign_mesh = MeshInstance3D.new()
+	var aq = QuadMesh.new()
+	aq.size = Vector2(0.35, 0.19)
+	arrow_sign_mesh.mesh = aq
+	arrow_sign_mesh.position = Vector3(-0.168, 0.95, -0.02)
+	arrow_sign_mesh.rotation.y = -PI * 0.5
+	var am = StandardMaterial3D.new()
+	am.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.05, 0.20, 0.08), Color(0.18, 0.40, 0.20))
+	am.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	arrow_sign_mesh.material_override = am
+	add_child(arrow_sign_mesh)
+	
+	arrow_sign_label = ProceduralTextures.create_sign_label(self, "↓ SAÍDA", Vector3(-0.174, 0.95, -0.02), -PI * 0.5, 24, 0.0022, Color(0.45, 0.96, 0.52), false)
 	
 	# 5d. Second Poster (Evacuation Stick-Figure Diagram) on the Mid-Landing Left Wall (warps in Anomaly #7!)
 	evac_poster_mesh = MeshInstance3D.new()
@@ -1475,30 +1786,34 @@ func _build_anomaly_containers() -> void:
 	anomaly_root.add_child(phantom_shadow_node)
 	_build_shadows_only_human(phantom_shadow_node, pitch_black_mat)
 	
-	# 5. Haunted Poster & Mid-Landing Window Watcher
+	# 5. Haunted Poster & Mid-Landing Window Watcher (Asymmetrical eerie peeking posture behind bars!)
 	window_watcher_node = Node3D.new()
 	window_watcher_node.position = Vector3(-0.95, -0.92, -8.71)
 	anomaly_root.add_child(window_watcher_node)
 	
 	window_face_mesh = MeshInstance3D.new()
 	var wf_quad = QuadMesh.new()
-	wf_quad.size = Vector2(0.38, 0.46)
+	wf_quad.size = Vector2(0.44, 0.54)
 	window_face_mesh.mesh = wf_quad
+	window_face_mesh.position = Vector3(0.06, -0.02, 0.0)
+	window_face_mesh.rotation.z = deg_to_rad(-10.0)
 	window_face_mesh.material_override = fmat
 	window_watcher_node.add_child(window_face_mesh)
 	
 	window_hands_l = MeshInstance3D.new()
 	var wh_quad = QuadMesh.new()
-	wh_quad.size = Vector2(0.24, 0.32)
+	wh_quad.size = Vector2(0.28, 0.38)
 	window_hands_l.mesh = wh_quad
-	window_hands_l.position = Vector3(-0.34, -0.10, 0.01)
+	window_hands_l.position = Vector3(-0.34, 0.14, 0.01)
+	window_hands_l.rotation.z = deg_to_rad(14.0)
 	window_hands_l.material_override = hmat
 	window_watcher_node.add_child(window_hands_l)
 	
 	window_hands_r = MeshInstance3D.new()
 	window_hands_r.mesh = wh_quad
-	window_hands_r.position = Vector3(0.34, -0.05, 0.01)
+	window_hands_r.position = Vector3(0.36, -0.22, 0.01)
 	window_hands_r.scale.x = -1.0
+	window_hands_r.rotation.z = deg_to_rad(-16.0)
 	window_hands_r.material_override = hmat
 	window_watcher_node.add_child(window_hands_r)
 	
@@ -1560,6 +1875,148 @@ static func build_articulated_dark_figure(parent: Node3D, mat: Material) -> Dict
 	var leg_r = _create_limb_pivot(parent, Vector3(0.11, 0.80, 0.0), 0.80, 0.068, mat)
 	
 	return { "head": head_pivot, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r }
+
+static func build_grotesque_pursuer_figure(parent: Node3D, mat: Material) -> Dictionary:
+	# Unnaturally gaunt, hunched, asymmetrical PS1 horror silhouette (NO stiff symmetrical Lego look!)
+	var pelvis = MeshInstance3D.new()
+	var pm = CapsuleMesh.new()
+	pm.radius = 0.12
+	pm.height = 0.30
+	pelvis.mesh = pm
+	pelvis.position = Vector3(0.0, 0.92, 0.0)
+	pelvis.material_override = mat
+	parent.add_child(pelvis)
+	
+	# Gaunt hunched torso leaning predatorily forward (+Z) & twisted slightly
+	var torso_pivot = Node3D.new()
+	torso_pivot.position = Vector3(0.0, 1.02, 0.0)
+	torso_pivot.rotation = Vector3(deg_to_rad(24.0), deg_to_rad(-6.0), deg_to_rad(5.0))
+	parent.add_child(torso_pivot)
+	
+	var ribcage = MeshInstance3D.new()
+	var rm = CapsuleMesh.new()
+	rm.radius = 0.15
+	rm.height = 0.72
+	ribcage.mesh = rm
+	ribcage.position = Vector3(0.0, 0.36, 0.0)
+	ribcage.scale = Vector3(1.18, 1.0, 0.74)
+	ribcage.material_override = mat
+	torso_pivot.add_child(ribcage)
+	
+	# Protruding hunched spine / shoulder hump
+	var hump = MeshInstance3D.new()
+	var hm = SphereMesh.new()
+	hm.radius = 0.16
+	hm.height = 0.34
+	hump.mesh = hm
+	hump.position = Vector3(0.03, 0.58, -0.10)
+	hump.material_override = mat
+	torso_pivot.add_child(hump)
+	
+	# Long snapped neck jutting forward into a gaunt elongated head
+	var neck = MeshInstance3D.new()
+	var nm = CylinderMesh.new()
+	nm.top_radius = 0.042
+	nm.bottom_radius = 0.058
+	nm.height = 0.24
+	neck.mesh = nm
+	neck.position = Vector3(0.0, 0.72, 0.06)
+	neck.rotation = Vector3(deg_to_rad(28.0), 0.0, deg_to_rad(-14.0))
+	neck.material_override = mat
+	torso_pivot.add_child(neck)
+	
+	var head_pivot = Node3D.new()
+	head_pivot.position = Vector3(-0.03, 0.84, 0.14)
+	head_pivot.rotation = Vector3(deg_to_rad(-16.0), 0.0, deg_to_rad(24.0))
+	torso_pivot.add_child(head_pivot)
+	
+	var head = MeshInstance3D.new()
+	var hsph = SphereMesh.new()
+	hsph.radius = 0.115
+	hsph.height = 0.32
+	head.mesh = hsph
+	head.scale = Vector3(0.88, 1.15, 0.94)
+	head.material_override = mat
+	head_pivot.add_child(head)
+	
+	# Asymmetrical, absurdly long multi-jointed skeletal arms with long claws!
+	var arm_l = _create_grotesque_arm(torso_pivot, Vector3(-0.22, 0.64, 0.02), deg_to_rad(-14.0), deg_to_rad(12.0), mat)
+	var arm_r = _create_grotesque_arm(torso_pivot, Vector3(0.24, 0.54, 0.05), deg_to_rad(-24.0), deg_to_rad(-16.0), mat)
+	
+	# Thin, bowed predator legs (slightly bent at knee!)
+	var leg_l = _create_grotesque_leg(parent, Vector3(-0.11, 0.92, 0.0), mat)
+	var leg_r = _create_grotesque_leg(parent, Vector3(0.11, 0.92, 0.0), mat)
+	
+	return { "head": head_pivot, "torso": torso_pivot, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r }
+
+static func _create_grotesque_arm(parent: Node3D, pivot_pos: Vector3, pitch_off: float, roll_off: float, mat: Material) -> Node3D:
+	var pivot = Node3D.new()
+	pivot.position = pivot_pos
+	pivot.rotation = Vector3(pitch_off, 0.0, roll_off)
+	parent.add_child(pivot)
+	
+	var upper = MeshInstance3D.new()
+	var ucap = CapsuleMesh.new()
+	ucap.radius = 0.036
+	ucap.height = 0.54
+	upper.mesh = ucap
+	upper.position = Vector3(0.0, -0.27, 0.0)
+	upper.material_override = mat
+	pivot.add_child(upper)
+	
+	var forearm = Node3D.new()
+	forearm.position = Vector3(0.0, -0.52, 0.0)
+	forearm.rotation.x = deg_to_rad(-34.0) # Creepy forward-bent elbow
+	pivot.add_child(forearm)
+	
+	var lower = MeshInstance3D.new()
+	var lcap = CapsuleMesh.new()
+	lcap.radius = 0.028
+	lcap.height = 0.58
+	lower.mesh = lcap
+	lower.position = Vector3(0.0, -0.29, 0.0)
+	lower.material_override = mat
+	forearm.add_child(lower)
+	
+	# 4 long spindly claw-fingers hanging from the wrist
+	for f_i in range(4):
+		var finger = MeshInstance3D.new()
+		var fcap = CylinderMesh.new()
+		fcap.top_radius = 0.008
+		fcap.bottom_radius = 0.003
+		fcap.height = 0.19
+		finger.mesh = fcap
+		finger.position = Vector3((float(f_i) - 1.5) * 0.018, -0.64, 0.02)
+		finger.rotation.x = deg_to_rad(-18.0)
+		finger.material_override = mat
+		forearm.add_child(finger)
+	return pivot
+
+static func _create_grotesque_leg(parent: Node3D, pivot_pos: Vector3, mat: Material) -> Node3D:
+	var pivot = Node3D.new()
+	pivot.position = pivot_pos
+	parent.add_child(pivot)
+	
+	var thigh = MeshInstance3D.new()
+	var tcap = CapsuleMesh.new()
+	tcap.radius = 0.048
+	tcap.height = 0.52
+	thigh.mesh = tcap
+	thigh.position = Vector3(0.0, -0.25, 0.04)
+	thigh.rotation.x = deg_to_rad(-12.0)
+	thigh.material_override = mat
+	pivot.add_child(thigh)
+	
+	var shin = MeshInstance3D.new()
+	var scap = CapsuleMesh.new()
+	scap.radius = 0.036
+	scap.height = 0.52
+	shin.mesh = scap
+	shin.position = Vector3(0.0, -0.71, 0.02)
+	shin.rotation.x = deg_to_rad(14.0)
+	shin.material_override = mat
+	pivot.add_child(shin)
+	return pivot
 
 static func _create_limb_pivot(parent: Node3D, pivot_pos: Vector3, length: float, radius: float, mat: Material) -> Node3D:
 	var pivot = Node3D.new()
@@ -1692,16 +2149,10 @@ func _apply_anomaly_state() -> void:
 			fire_door_pivot.rotation.y = 0.0
 			fire_door_target_angle = 0.0
 	
-	if safety_poster_mesh:
-		var pmat = safety_poster_mesh.material_override as StandardMaterial3D
-		if pmat:
-			var is_poster_haunted = (anomaly_type == AnomalyType.HAUNTED_POSTER_WINDOW or anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS)
-			pmat.albedo_texture = ProceduralTextures.get_poster_haunted_texture() if is_poster_haunted else ProceduralTextures.get_poster_normal_texture()
-	
 	if evac_poster_mesh:
 		var epmat = evac_poster_mesh.material_override as StandardMaterial3D
 		if epmat:
-			epmat.albedo_texture = ProceduralTextures.get_evac_poster_haunted() if (anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS) else ProceduralTextures.get_evac_poster_normal()
+			epmat.albedo_texture = ProceduralTextures.get_evac_poster_haunted() if (anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS or anomaly_type == AnomalyType.HAUNTED_POSTER_WINDOW) else ProceduralTextures.get_evac_poster_normal()
 	
 	for ep_data in extra_posters:
 		var m = ep_data["mesh"] as MeshInstance3D
@@ -1711,13 +2162,20 @@ func _apply_anomaly_state() -> void:
 				var is_h = (anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS or anomaly_type == AnomalyType.HAUNTED_POSTER_WINDOW)
 				mat.albedo_texture = ep_data["haunted"] if is_h else ep_data["normal"]
 	
+	if arrow_sign_mesh:
+		var am = arrow_sign_mesh.material_override as StandardMaterial3D
+		if am:
+			if anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS:
+				am.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.24, 0.04, 0.04), Color(0.55, 0.12, 0.10))
+			else:
+				am.albedo_texture = ProceduralTextures.make_metal_plate_bg_texture(Color(0.05, 0.20, 0.08), Color(0.18, 0.40, 0.20))
 	if arrow_sign_label:
 		if anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS:
 			arrow_sign_label.text = "↑ NÃO DESÇA"
-			arrow_sign_label.modulate = Color(0.95, 0.22, 0.18)
+			arrow_sign_label.modulate = Color(0.98, 0.28, 0.22)
 		else:
 			arrow_sign_label.text = "↓ SAÍDA"
-			arrow_sign_label.modulate = Color(0.42, 0.95, 0.50)
+			arrow_sign_label.modulate = Color(0.45, 0.96, 0.52)
 	
 	if wet_floor_sign_root:
 		if anomaly_type == AnomalyType.HAUNTED_DECOR_POSTERS:
@@ -1855,39 +2313,68 @@ func _build_per_floor_narrative_props(metal_mat: Material, wood_mat: Material) -
 		puddle.material_override = pud_mat
 		add_child(puddle)
 	
-	# Varied Extra Retro Posters per floor (some floors have 3-4 posters clustered along walls, others fewer!)
+	# Varied Extra Retro Posters per floor using all 5 distinct Brazilian poster pairs (zero repetition!)
 	if not is_ground_floor:
-		# Left wall going down Flight 1 (floors 9, 7, 5, 3, 1 get a Missing Person flyer along the stairs)
+		# Rotate main landing left poster per floor so it isn't always the same one!
+		if safety_poster_mesh:
+			var sp_pair = [
+				[ProceduralTextures.get_poster_normal_texture(), ProceduralTextures.get_poster_haunted_texture()],
+				[ProceduralTextures.get_missing_poster_normal(), ProceduralTextures.get_missing_poster_haunted()],
+				[ProceduralTextures.get_rules_poster_normal(), ProceduralTextures.get_rules_poster_haunted()],
+				[ProceduralTextures.get_warning_poster_normal(), ProceduralTextures.get_warning_poster_haunted()],
+				[ProceduralTextures.get_evac_poster_normal(), ProceduralTextures.get_evac_poster_haunted()]
+			][floor_index % 5]
+			extra_posters.append({ "mesh": safety_poster_mesh, "normal": sp_pair[0], "haunted": sp_pair[1] })
+			(safety_poster_mesh.material_override as StandardMaterial3D).albedo_texture = sp_pair[0]
+		
+		# Left wall going down Flight 1
 		if floor_index in [9, 7, 5, 3, 1]:
+			var use_rules = (floor_index in [9, 5])
 			_add_extra_poster(
 				Vector3(-2.19, 0.35, -2.55), Vector3(0.0, PI * 0.5, deg_to_rad(-2.5)),
-				Vector2(0.46, 0.64),
-				ProceduralTextures.get_missing_poster_normal(),
-				ProceduralTextures.get_missing_poster_haunted()
+				Vector2(0.48, 0.72),
+				ProceduralTextures.get_rules_poster_normal() if use_rules else ProceduralTextures.get_missing_poster_normal(),
+				ProceduralTextures.get_rules_poster_haunted() if use_rules else ProceduralTextures.get_missing_poster_haunted()
 			)
-		# Main landing left wall beside the first poster (floors 9, 7, 6, 3, 2 get an extra clustered poster!)
+		# Main landing left wall beside the first poster
 		if floor_index in [9, 7, 6, 3, 2]:
 			_add_extra_poster(
 				Vector3(-2.19, 1.48, 0.45), Vector3(0.0, PI * 0.5, deg_to_rad(3.0)),
-				Vector2(0.44, 0.44),
+				Vector2(0.46, 0.68),
 				ProceduralTextures.get_warning_poster_normal(),
 				ProceduralTextures.get_warning_poster_haunted()
 			)
-		# Flight 1 lower left wall (floors 7, 5, 3, 1 get a second portrait poster down the stairs!)
-		if floor_index in [7, 5, 3, 1]:
+		# Flight 1 lower left wall
+		if floor_index in [8, 7, 5, 3, 1]:
 			_add_extra_poster(
 				Vector3(-2.19, -0.55, -4.85), Vector3(0.0, PI * 0.5, deg_to_rad(2.0)),
-				Vector2(0.48, 0.70),
+				Vector2(0.48, 0.72),
 				ProceduralTextures.get_poster_normal_texture(),
 				ProceduralTextures.get_poster_haunted_texture()
 			)
-		# Mid-landing right wall beside the fire hose box (floors 8, 7, 3, 2 get a Missing Person flyer)
-		if floor_index in [8, 7, 3, 2]:
+		# Mid-landing right wall beside the fire hose box
+		if floor_index in [8, 7, 5, 3, 2]:
 			_add_extra_poster(
 				Vector3(2.19, -1.05, -8.25), Vector3(0.0, -PI * 0.5, deg_to_rad(-3.0)),
-				Vector2(0.46, 0.64),
+				Vector2(0.48, 0.72),
 				ProceduralTextures.get_missing_poster_normal(),
 				ProceduralTextures.get_missing_poster_haunted()
+			)
+		# Main landing right wall beside Notice Board
+		if floor_index in [10, 8, 6, 4, 2]:
+			_add_extra_poster(
+				Vector3(2.19, 1.44, 0.25), Vector3(0.0, -PI * 0.5, deg_to_rad(-2.0)),
+				Vector2(0.48, 0.72),
+				ProceduralTextures.get_rules_poster_normal(),
+				ProceduralTextures.get_rules_poster_haunted()
+			)
+		# Flight 2 right wall descending toward lower landing
+		if floor_index in [9, 6, 5, 4, 1]:
+			_add_extra_poster(
+				Vector3(2.19, -2.05, -4.45), Vector3(0.0, -PI * 0.5, deg_to_rad(2.5)),
+				Vector2(0.48, 0.72),
+				ProceduralTextures.get_evac_poster_normal(),
+				ProceduralTextures.get_evac_poster_haunted()
 			)
 
 func _add_extra_poster(pos: Vector3, rot: Vector3, sz: Vector2, norm_tex: Texture2D, haunt_tex: Texture2D) -> void:
@@ -1930,6 +2417,7 @@ func _build_clue_label_anchors() -> void:
 	)
 	clue_groups[ClueSpot.WALL_BLOOD] = g_blood["root"]
 	clue_text_quads[ClueSpot.WALL_BLOOD] = g_blood["text_quad"]
+	clue_glint_meshes[ClueSpot.WALL_BLOOD] = g_blood["glint"]
 	
 	# 1. ANTECAMARA_INSIDE: Dramatic bloody scrawl across the inner concrete wall of the Antecâmara!
 	var g_ante = _create_blood_clue_group(
@@ -1939,6 +2427,7 @@ func _build_clue_label_anchors() -> void:
 	)
 	clue_groups[ClueSpot.ANTECAMARA_INSIDE] = g_ante["root"]
 	clue_text_quads[ClueSpot.ANTECAMARA_INSIDE] = g_ante["text_quad"]
+	clue_glint_meshes[ClueSpot.ANTECAMARA_INSIDE] = g_ante["glint"]
 	
 	# 2. POSTER_NOTE: Bloody scrawl slashed across the wall right below/beside the Safety Poster!
 	var g_poster = _create_blood_clue_group(
@@ -1948,6 +2437,7 @@ func _build_clue_label_anchors() -> void:
 	)
 	clue_groups[ClueSpot.POSTER_NOTE] = g_poster["root"]
 	clue_text_quads[ClueSpot.POSTER_NOTE] = g_poster["text_quad"]
+	clue_glint_meshes[ClueSpot.POSTER_NOTE] = g_poster["glint"]
 	
 	# 3. WINDOW_FUSE: Dripping blood smear between the Night Window & Fuse Box on the mid-landing!
 	var g_win = _create_blood_clue_group(
@@ -1957,6 +2447,7 @@ func _build_clue_label_anchors() -> void:
 	)
 	clue_groups[ClueSpot.WINDOW_FUSE] = g_win["root"]
 	clue_text_quads[ClueSpot.WINDOW_FUSE] = g_win["text_quad"]
+	clue_glint_meshes[ClueSpot.WINDOW_FUSE] = g_win["glint"]
 
 func _create_blood_clue_group(pos: Vector3, rot: Vector3, smear_size: Vector2, blood_mat: Material, hand_mat: Material, add_handprints: bool) -> Dictionary:
 	var root = Node3D.new()
@@ -1994,7 +2485,11 @@ func _create_blood_clue_group(pos: Vector3, rot: Vector3, smear_size: Vector2, b
 	text_quad.position = Vector3(0.0, 0.04, 0.012)
 	root.add_child(text_quad)
 	
-	return { "root": root, "text_quad": text_quad }
+	# Classic PS1 glint floating gently in front of Document clues (hidden for blood tally marks!)
+	var glint = ProceduralTextures.create_ps1_glint_node(root, Vector3(0.0, 0.08, 0.06), 0.12)
+	glint.visible = false
+	
+	return { "root": root, "text_quad": text_quad, "glint": glint }
 
 func _update_anomalies_runtime(delta: float) -> void:
 	if is_ground_floor:
@@ -2008,12 +2503,25 @@ func _update_anomalies_runtime(delta: float) -> void:
 	if local_p.y > 2.0 or local_p.y < -4.5:
 		return
 	
-	# Auto-discover blood clue for the [TAB] Notebook when player walks close to it!
-	if active_clue_spot != -1 and not clue_discovered_already and clue_groups.has(active_clue_spot):
+	# Auto-discover visual tally marks for [TAB] Notebook when walking close (documents are logged when read with [E])!
+	if active_clue_spot != -1 and not active_clue_is_doc and not clue_discovered_already and clue_groups.has(active_clue_spot):
 		var grp = clue_groups[active_clue_spot] as Node3D
 		if grp.visible and local_p.distance_to(grp.position) < 2.35:
 			clue_discovered_already = true
 			clue_discovered.emit(active_clue_symbol, active_clue_phrase)
+	
+	# Subtle PS1 item glint pulse on Notice Board & active Document clues so players spot them naturally!
+	var g_pulse = 0.85 + 0.35 * sin(Time.get_ticks_msec() * 0.0045)
+	if notice_glint_mesh:
+		notice_glint_mesh.scale = Vector3.ONE * g_pulse
+	if active_clue_is_doc and active_clue_spot != -1 and clue_text_quads.has(active_clue_spot):
+		var dq = clue_text_quads[active_clue_spot] as MeshInstance3D
+		if dq and dq.material_override is StandardMaterial3D:
+			var dm = dq.material_override as StandardMaterial3D
+			dm.emission_energy_multiplier = 0.24 + 0.18 * (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.0038))
+		var gl = clue_glint_meshes.get(active_clue_spot) as MeshInstance3D
+		if gl:
+			gl.scale = Vector3.ONE * g_pulse
 	
 	if anomaly_type == AnomalyType.NONE:
 		return

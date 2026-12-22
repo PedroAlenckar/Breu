@@ -66,6 +66,19 @@ func set_inside_small_room(inside: bool) -> void:
 	if sfx_step:
 		sfx_step.bus = "Master" if inside else "Stairwell"
 
+func is_looking_at(target_world_pos: Vector3, max_dist: float, min_dot: float = 0.65) -> bool:
+	if not camera:
+		return false
+	var cam_pos = camera.global_position
+	var to_target = target_world_pos - cam_pos
+	var dist = to_target.length()
+	if dist > max_dist:
+		return false
+	if dist < 0.25:
+		return true
+	var cam_fwd = -camera.global_transform.basis.z.normalized()
+	return cam_fwd.dot(to_target / dist) >= min_dot
+
 func _unhandled_input(event: InputEvent) -> void:
 	if controls_locked:
 		return

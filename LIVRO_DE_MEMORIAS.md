@@ -64,7 +64,22 @@ Sorteio via **baralho embaralhado** a cada partida. Se ignorar uma assombração
 
 ---
 
-## 5. Próximos Passos Possíveis
+## 5. Atualização — Estrutura em 3 Atos, Reforma Visual PS1, Laboratório `[F4]` e Assets PNG
+* **Estrutura Contínua em 3 Atos (`scripts/building_acts.gd`):**
+  * **Ato 1 — Prólogo Jogável (`Sala 1004` + `Hall do 10º Andar`):** Começa às `02:47` (relógio digital 3D com display LED 7-segmentos piscando, monitor CRT interativo, abajur, memorando no armário). Pegar chaves/crachá → abrir porta da sala → chamar elevador → apagão geral + trovão → entrar pela porta da escada de emergência (bate e tranca atrás de você + title card `B R E U`). Morrer na escada continua renascendo direto no 10º andar da escada.
+  * **Ato 2 — A Escadaria (10º ao Térreo):** `ANM-02` (`STATIC_DARK_FIGURE`) removida do jogo por feedback de playtest.
+  * **Ato 3 — Epílogo Jogável (`Portaria` + `Rua Chuvosa`):** Destravar o teclado do Térreo abre fisicamente a porta verde para a Portaria deserta (balcão, livro de ocorrências legível, rádio AM interativo, monitor de segurança em estática) → portas duplas de vidro para a calçada molhada sob poste alaranjado e chuva aberta → silhueta imóvel observando dentro do vidro da portaria ao olhar para trás.
+* **Pistas Híbridas (Opção C):** 2 documentos físicos legíveis em tela cheia (`[E]`, sem frases cafonas) + 2 marcas visuais contáveis na parede (`||||` / `Ø`) sem texto.
+* **Estilo PS1/CRT, Tipografia & Interação Direcional:**
+  * Shader [ps1_post.gdshader](file:///c:/Torre%2012/shaders/ps1_post.gdshader) atualizado para `426x240` (pixels quadrados 16:9), dithering Bayer 4×4, granulação CRT e aberração cromática sutil.
+  * Barra de controles fixa no topo removida; UI 2D estilizada com tema retrô escuro; todas as placas 3D usam fonte industrial condensada `shaded = true` (escuridão preservada no breu).
+  * Checagem de visão direcional (`is_looking_at`) em todas as interações + mira central reativa + *item glint* PS1 nos documentos e quadros de aviso.
+  * Perseguidor redesenhado com silhueta corcunda/assimétrica + 3 novos sons 3D (respiração gutural, garras no ferro e grunhido).
+* **Laboratório de Testes (`[F4]`):** Painel para testar isoladamente cada anomalia/evento/ato pelos códigos fixos (`ANM-00`..`ANM-10`, `EVT-01`..`EVT-02`, `ATO-01`/`ATO-03`) com `[R]` para repetir no 5º andar.
+* **Assets PNG Reais (`assets/textures/`):** Concreto real, porta corta-fogo, rosto sombrio, mão no vidro e pôster fotográfico brasileiro `ALUGA-SE SALAS — TORRE SUL` (normal + macabro), sem telefones ou nomes pessoais legíveis.
+
+## 6. Próximos Passos Planejados
+* **Mais Pôsteres Fotográficos Reais:** Quando a cota de geração de imagens resetar, substituir os cartazes gráficos simples por mais anúncios fotográficos retrô anos 90 no nível do pôster da Torre Sul (sem telefones/nomes).
+* **Samples Reais de Áudio (`assets/sfx/`):** Substituir os sons sintéticos que soam artificiais por gravações reais CC0 (Freesound/Pixabay) mantendo os barramentos DSP.
+* **Modelos 3D (`.glb` em `assets/models/`):** Importar modelo animado de Mixamo/Sketchfab para o Perseguidor e props-chave com o shader PS1 aplicado.
 * **Fase 2 (Opcional no futuro):** Aumentar agressividade das luzes/Perseguidor quando o jogador volta subindo do Térreo após descobrir a trava.
-* **Samples Reais CC0:** Substituir passos/porta de ferro por gravações `.wav`/`.ogg` reais mantendo os barramentos DSP.
-* **Tela Final / Cutscene de Saída:** Mostrar um vislumbre da rua chuvosa ao abrir a porta do Térreo!

@@ -6,6 +6,11 @@ const TOP_FLOOR: int = 10
 const SEGMENT_HEIGHT: float = StairwellSegment.FLOOR_HEIGHT
 
 # All real physical floors stacked vertically: floors[10] at Y=0, floors[9] at Y=-4.8, ..., floors[0] at Y=-48.0
+enum GameAct { ACT1_PROLOGUE, ACT2_STAIRWELL, ACT3_LOBBY_ESCAPE }
+var current_act: int = GameAct.ACT1_PROLOGUE
+var has_entered_stairwell_from_prologue: bool = false
+var building_acts: BuildingActs
+
 var floors: Dictionary = {}
 var player: PlayerController
 var ps1_shader_mat: ShaderMaterial
@@ -15,6 +20,7 @@ var ui_hint_label: Label
 var ui_interact_prompt: Label
 var ui_blackout_rect: ColorRect
 var ui_victory_label: Label
+var ui_title_card_label: Label
 
 # Ground Floor 4-Digit Keypad / Padlock System
 var keypad_overlay: ColorRect
@@ -32,12 +38,26 @@ var menu_overlay: ColorRect
 var menu_title_label: Label
 var menu_subtitle_label: Label
 var menu_play_btn: Button
+var menu_skip_prologue_btn: Button
 var menu_restart_btn: Button
 var menu_controls_panel: PanelContainer
 var ui_crosshair: ColorRect
 var notebook_panel: PanelContainer
 var notebook_label: Label
 var ui_toast_label: Label
+var doc_overlay: ColorRect
+var doc_title_label: Label
+var doc_body_label: Label
+var is_doc_open: bool = false
+var lab_overlay: ColorRect
+var ui_lab_badge: Label
+var is_lab_open: bool = false
+var is_in_lab_mode: bool = false
+var active_lab_code: String = ""
+var active_lab_anom_type: int = -1
+var font_title_retro: SystemFont
+var font_mono_retro: SystemFont
+var retro_theme: Theme
 var discovered_clues: Dictionary = {}
 var is_notebook_open: bool = false
 var is_in_menu: bool = true
@@ -78,6 +98,10 @@ var pursuer_arm_r: Node3D
 var pursuer_leg_l: Node3D
 var pursuer_leg_r: Node3D
 var sfx_pursuer_step: AudioStreamPlayer3D
+var sfx_pursuer_breath: AudioStreamPlayer3D
+var sfx_pursuer_scrape: AudioStreamPlayer3D
+var sfx_pursuer_snarl: AudioStreamPlayer3D
+var pursuer_scrape_timer: float = 2.5
 var pursuer_step_stream_l: AudioStreamWAV
 var pursuer_step_stream_r: AudioStreamWAV
 var pursuer_step_toggle: bool = false
@@ -98,13 +122,22 @@ func _ready() -> void:
 	_setup_environment()
 	_build_physical_10_story_building()
 	_setup_top_floor_security_gate()
+	_setup_building_acts()
 	_setup_player()
 	_setup_pursuer_and_scare_entities()
 	_setup_post_process_and_ui()
 	_setup_global_audio()
 	
-	_start_new_run(false)
+	_start_new_run(false, true)
 	_show_menu(false)
+
+func _setup_building_acts() -> void:
+	building_acts = BuildingActs.new()
+	add_child(building_acts)
+	building_acts.build_all(-float(TOP_FLOOR) * SEGMENT_HEIGHT)
+	building_acts.act1_blackout_completed.connect(_on_act1_blackout_completed)
+	building_acts.act3_street_escape_completed.connect(_on_act3_street_escape_completed)
+	building_acts.request_read_document.connect(_open_document_reader)
 
 func _setup_environment() -> void:
 	var we = WorldEnvironment.new()
@@ -135,6 +168,7 @@ func _build_physical_10_story_building() -> void:
 		seg.floor_went_dark_after_visit.connect(_on_floor_went_dark_after_visit)
 		seg.request_upper_floor_anomaly.connect(_on_request_upper_floor_anomaly)
 		seg.clue_discovered.connect(_on_clue_discovered)
+		seg.request_read_document.connect(_open_document_reader)
 		add_child(seg)
 		floors[f] = seg
 
@@ -193,49 +227,102 @@ func _setup_pursuer_and_scare_entities() -> void:
 	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	
-	# 1. Physical 3D Pursuer (Unnaturally tall, long spindly arms, crooked neck, larger stark pale face!)
+	# 1. Physical 3D Pursuer (Grotesque, hunched, asymmetrical gaunt silhouette with long clawed arms!)
 	pursuer_node = Node3D.new()
-	pursuer_node.scale = Vector3(1.0, 1.18, 1.0)
+	pursuer_node.scale = Vector3(1.04, 1.16, 1.04)
 	pursuer_node.visible = false
 	add_child(pursuer_node)
 	
-	var parts = StairwellSegment.build_articulated_dark_figure(pursuer_node, p_mat)
+	var parts = StairwellSegment.build_grotesque_pursuer_figure(pursuer_node, p_mat)
 	pursuer_head = parts["head"]
-	pursuer_head.rotation.z = deg_to_rad(20.0)
 	pursuer_arm_l = parts["arm_l"]
 	pursuer_arm_r = parts["arm_r"]
-	pursuer_arm_l.scale = Vector3(0.85, 1.28, 0.85)
-	pursuer_arm_r.scale = Vector3(0.85, 1.28, 0.85)
 	pursuer_leg_l = parts["leg_l"]
 	pursuer_leg_r = parts["leg_r"]
 	
 	var p_face = MeshInstance3D.new()
 	var pf_quad = QuadMesh.new()
-	pf_quad.size = Vector2(0.28, 0.36)
+	pf_quad.size = Vector2(0.24, 0.34)
 	p_face.mesh = pf_quad
-	p_face.position = Vector3(0.0, 0.0, 0.135)
+	p_face.position = Vector3(0.0, 0.0, 0.115)
 	p_face.material_override = fmat
 	pursuer_head.add_child(p_face)
 	
-	# Realistic distance-attenuated footsteps (quiet when 2 floors below, growing louder as he climbs closer, fading as he leaves!)
+	# Realistic distance-attenuated footsteps + wet guttural breathing + metal handrail scrapes + door snarl!
 	pursuer_step_stream_l = AudioSynth.make_pursuer_single_step()
 	pursuer_step_stream_r = AudioSynth.make_pursuer_step_alt()
 	sfx_pursuer_step = AudioSynth.create_player_3d(pursuer_node, pursuer_step_stream_l, 2.8, 28.0, "Stairwell", 0.0)
 	sfx_pursuer_step.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
 	
-	# 2. Dedicated Close-Up Scare Entity for "O Puxão no Breu" jumpscare
+	sfx_pursuer_breath = AudioSynth.create_player_3d(pursuer_node, AudioSynth.make_pursuer_guttural_breath(), 2.2, 16.0, "Stairwell", -1.5)
+	sfx_pursuer_breath.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
+	sfx_pursuer_scrape = AudioSynth.create_player_3d(pursuer_node, AudioSynth.make_pursuer_metal_scrape(), 3.2, 22.0, "Stairwell", 0.5)
+	sfx_pursuer_scrape.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
+	sfx_pursuer_snarl = AudioSynth.create_player_3d(pursuer_node, AudioSynth.make_pursuer_choking_snarl(), 3.5, 20.0, "Stairwell", 2.0)
+	
+	# 2. Dedicated Close-Up Scare Entity for "O Puxão no Breu" jumpscare (same grotesque form!)
 	scare_entity_node = Node3D.new()
 	scare_entity_node.visible = false
 	add_child(scare_entity_node)
 	
-	var s_parts = StairwellSegment.build_articulated_dark_figure(scare_entity_node, p_mat)
+	var s_parts = StairwellSegment.build_grotesque_pursuer_figure(scare_entity_node, p_mat)
 	var s_face = MeshInstance3D.new()
 	s_face.mesh = pf_quad
-	s_face.position = Vector3(0.0, 0.0, 0.14)
+	s_face.position = Vector3(0.0, 0.0, 0.118)
 	s_face.material_override = fmat
 	s_parts["head"].add_child(s_face)
 
+func _create_retro_theme() -> Theme:
+	font_title_retro = SystemFont.new()
+	font_title_retro.font_names = PackedStringArray(["Georgia", "Times New Roman", "Serif"])
+	font_title_retro.font_weight = 500
+	font_title_retro.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	
+	font_mono_retro = SystemFont.new()
+	font_mono_retro.font_names = PackedStringArray(["Consolas", "Bahnschrift", "Lucida Console", "Monospace"])
+	font_mono_retro.font_weight = 500
+	font_mono_retro.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	
+	var t = Theme.new()
+	t.default_font = font_mono_retro
+	t.default_font_size = 16
+	
+	var panel_sb = StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.04, 0.045, 0.042, 0.94)
+	panel_sb.border_color = Color(0.32, 0.34, 0.30, 0.90)
+	panel_sb.set_border_width_all(1)
+	panel_sb.set_content_margin_all(16)
+	t.set_stylebox("panel", "PanelContainer", panel_sb)
+	
+	var btn_norm = StyleBoxFlat.new()
+	btn_norm.bg_color = Color(0.06, 0.065, 0.062, 0.92)
+	btn_norm.border_color = Color(0.30, 0.32, 0.28, 0.85)
+	btn_norm.set_border_width_all(1)
+	btn_norm.set_content_margin_all(8)
+	
+	var btn_hover = StyleBoxFlat.new()
+	btn_hover.bg_color = Color(0.18, 0.06, 0.055, 0.96)
+	btn_hover.border_color = Color(0.68, 0.22, 0.18, 0.95)
+	btn_hover.set_border_width_all(1)
+	btn_hover.set_content_margin_all(8)
+	
+	var btn_press = StyleBoxFlat.new()
+	btn_press.bg_color = Color(0.28, 0.08, 0.07, 1.0)
+	btn_press.border_color = Color(0.88, 0.32, 0.26, 1.0)
+	btn_press.set_border_width_all(1)
+	btn_press.set_content_margin_all(8)
+	
+	t.set_stylebox("normal", "Button", btn_norm)
+	t.set_stylebox("hover", "Button", btn_hover)
+	t.set_stylebox("pressed", "Button", btn_press)
+	t.set_stylebox("focus", "Button", btn_hover)
+	t.set_color("font_color", "Button", Color(0.82, 0.82, 0.76))
+	t.set_color("font_hover_color", "Button", Color(0.96, 0.92, 0.84))
+	t.set_color("font_pressed_color", "Button", Color(1.0, 0.88, 0.82))
+	return t
+
 func _setup_post_process_and_ui() -> void:
+	retro_theme = _create_retro_theme()
 	var canvas = CanvasLayer.new()
 	add_child(canvas)
 	
@@ -247,82 +334,326 @@ func _setup_post_process_and_ui() -> void:
 	shader_rect.material = ps1_shader_mat
 	canvas.add_child(shader_rect)
 	
+	# Clean UI Root carrying the retro PS1/typewriter theme (NO permanent top control bar!)
+	var ui_root = Control.new()
+	ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.theme = retro_theme
+	canvas.add_child(ui_root)
+	
 	ui_hint_label = Label.new()
-	ui_hint_label.position = Vector2(22, 16)
-	ui_hint_label.add_theme_font_size_override("font_size", 16)
-	ui_hint_label.add_theme_color_override("font_color", Color(0.60, 0.65, 0.62, 0.55))
-	ui_hint_label.text = "BREU  |  [WASD] Andar  [SHIFT] Correr  [CTRL] Agachar  [E] Interagir  [TAB] Notas  [ESC] Pausa"
-	canvas.add_child(ui_hint_label)
+	ui_hint_label.visible = false
+	ui_root.add_child(ui_hint_label)
 	
 	# Subtle Center Crosshair Dot (brightens when looking near an interactable!)
 	ui_crosshair = ColorRect.new()
 	ui_crosshair.set_anchors_preset(Control.PRESET_CENTER)
 	ui_crosshair.position = Vector2(-2, -2)
-	ui_crosshair.size = Vector2(4, 4)
-	ui_crosshair.color = Color(0.85, 0.88, 0.85, 0.30)
+	ui_crosshair.size = Vector2(3, 3)
+	ui_crosshair.color = Color(0.85, 0.88, 0.85, 0.25)
 	ui_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(ui_crosshair)
+	ui_root.add_child(ui_crosshair)
 	
 	# [TAB] Crumpled Paper Clue Notebook Panel (Top-Right)
 	notebook_panel = PanelContainer.new()
 	notebook_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	notebook_panel.position = Vector2(-325, 26)
-	notebook_panel.custom_minimum_size = Vector2(300, 195)
+	notebook_panel.position = Vector2(-360, 26)
+	notebook_panel.custom_minimum_size = Vector2(335, 195)
 	notebook_panel.visible = false
-	canvas.add_child(notebook_panel)
+	ui_root.add_child(notebook_panel)
 	
 	notebook_label = Label.new()
-	notebook_label.add_theme_font_size_override("font_size", 15)
-	notebook_label.add_theme_color_override("font_color", Color(0.88, 0.82, 0.68))
+	notebook_label.add_theme_font_size_override("font_size", 14)
+	notebook_label.add_theme_color_override("font_color", Color(0.86, 0.82, 0.70))
 	notebook_label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	notebook_panel.add_child(notebook_label)
 	
 	# Subtle Bottom-Right Clue Discovery Toast
 	ui_toast_label = Label.new()
 	ui_toast_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	ui_toast_label.position = Vector2(-330, -48)
-	ui_toast_label.size = Vector2(310, 32)
+	ui_toast_label.position = Vector2(-340, -44)
+	ui_toast_label.size = Vector2(315, 28)
 	ui_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ui_toast_label.add_theme_font_size_override("font_size", 16)
-	ui_toast_label.add_theme_color_override("font_color", Color(0.88, 0.35, 0.30, 0.0))
+	ui_toast_label.add_theme_font_size_override("font_size", 14)
+	ui_toast_label.add_theme_color_override("font_color", Color(0.84, 0.78, 0.64, 0.0))
 	ui_toast_label.text = ""
-	canvas.add_child(ui_toast_label)
+	ui_root.add_child(ui_toast_label)
 	
 	ui_interact_prompt = Label.new()
 	ui_interact_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	ui_interact_prompt.position = Vector2(-240, -82)
-	ui_interact_prompt.size = Vector2(480, 42)
+	ui_interact_prompt.position = Vector2(-260, -76)
+	ui_interact_prompt.size = Vector2(520, 38)
 	ui_interact_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_interact_prompt.add_theme_font_size_override("font_size", 21)
-	ui_interact_prompt.add_theme_color_override("font_color", Color(0.92, 0.90, 0.78, 0.92))
+	ui_interact_prompt.add_theme_font_size_override("font_size", 17)
+	ui_interact_prompt.add_theme_color_override("font_color", Color(0.90, 0.88, 0.76, 0.90))
 	ui_interact_prompt.text = ""
-	canvas.add_child(ui_interact_prompt)
+	ui_root.add_child(ui_interact_prompt)
 	
 	# Pure pitch-black blackout overlay for hard cuts (Option A: ZERO death text!)
 	ui_blackout_rect = ColorRect.new()
 	ui_blackout_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_blackout_rect.color = Color(0.0, 0.0, 0.0, 0.0)
 	ui_blackout_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(ui_blackout_rect)
+	ui_root.add_child(ui_blackout_rect)
 	
 	ui_victory_label = Label.new()
 	ui_victory_label.set_anchors_preset(Control.PRESET_CENTER)
 	ui_victory_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	ui_victory_label.grow_vertical = Control.GROW_DIRECTION_BOTH
 	ui_victory_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_victory_label.add_theme_font_size_override("font_size", 28)
-	ui_victory_label.modulate = Color(0.45, 0.95, 0.55, 0.0)
-	ui_victory_label.text = "TÉRREO ALCANÇADO\nVocê saiu do BREU."
+	ui_victory_label.add_theme_font_override("font", font_title_retro)
+	ui_victory_label.add_theme_font_size_override("font_size", 32)
+	ui_victory_label.modulate = Color(0.84, 0.88, 0.84, 0.0)
+	ui_victory_label.text = "B R E U\n\nVocê saiu da escadaria."
 	ui_blackout_rect.add_child(ui_victory_label)
 	
-	_build_keypad_ui(canvas)
-	_build_main_and_pause_menu(canvas)
+	# Floating Atmospheric Title Card when stepping from Act 1 into the 10th-Floor Stairwell
+	ui_title_card_label = Label.new()
+	ui_title_card_label.set_anchors_preset(Control.PRESET_CENTER)
+	ui_title_card_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	ui_title_card_label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	ui_title_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui_title_card_label.add_theme_font_override("font", font_title_retro)
+	ui_title_card_label.add_theme_font_size_override("font_size", 66)
+	ui_title_card_label.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
+	ui_title_card_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	ui_title_card_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_title_card_label.text = "B R E U"
+	ui_root.add_child(ui_title_card_label)
+	
+	_build_document_reader_ui(ui_root)
+	_build_test_lab_ui(ui_root)
+	_build_keypad_ui(ui_root)
+	_build_main_and_pause_menu(ui_root)
 
-func _build_main_and_pause_menu(canvas: CanvasLayer) -> void:
+func _build_document_reader_ui(parent: Control) -> void:
+	doc_overlay = ColorRect.new()
+	doc_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	doc_overlay.color = Color(0.0, 0.0, 0.0, 0.72)
+	doc_overlay.visible = false
+	parent.add_child(doc_overlay)
+	
+	var panel = PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.custom_minimum_size = Vector2(540, 320)
+	panel.position = Vector2(-270, -160)
+	doc_overlay.add_child(panel)
+	
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	panel.add_child(vbox)
+	
+	doc_title_label = Label.new()
+	doc_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	doc_title_label.add_theme_font_size_override("font_size", 18)
+	doc_title_label.add_theme_color_override("font_color", Color(0.88, 0.78, 0.56))
+	vbox.add_child(doc_title_label)
+	
+	var sep = HSeparator.new()
+	vbox.add_child(sep)
+	
+	doc_body_label = Label.new()
+	doc_body_label.add_theme_font_size_override("font_size", 15)
+	doc_body_label.add_theme_color_override("font_color", Color(0.84, 0.83, 0.78))
+	doc_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	doc_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(doc_body_label)
+	
+	var footer = Label.new()
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.add_theme_font_size_override("font_size", 13)
+	footer.add_theme_color_override("font_color", Color(0.55, 0.58, 0.54))
+	footer.text = "[E] ou [ESC] Fechar"
+	vbox.add_child(footer)
+
+func _open_document_reader(title: String, body: String) -> void:
+	if is_dying_or_resetting or is_in_menu or is_keypad_open:
+		return
+	is_doc_open = true
+	doc_title_label.text = title
+	doc_body_label.text = body
+	doc_overlay.visible = true
+	ui_interact_prompt.text = ""
+	player.controls_locked = true
+
+func _close_document_reader() -> void:
+	if not is_doc_open:
+		return
+	is_doc_open = false
+	doc_overlay.visible = false
+	player.controls_locked = false
+
+func _build_test_lab_ui(parent: Control) -> void:
+	# Small unobtrusive corner badge shown ONLY while testing in Lab Mode
+	ui_lab_badge = Label.new()
+	ui_lab_badge.position = Vector2(18, 14)
+	ui_lab_badge.add_theme_font_size_override("font_size", 15)
+	ui_lab_badge.add_theme_color_override("font_color", Color(0.95, 0.80, 0.42, 0.92))
+	ui_lab_badge.visible = false
+	parent.add_child(ui_lab_badge)
+	
+	lab_overlay = ColorRect.new()
+	lab_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lab_overlay.color = Color(0.0, 0.0, 0.0, 0.80)
+	lab_overlay.visible = false
+	parent.add_child(lab_overlay)
+	
+	var panel = PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.custom_minimum_size = Vector2(760, 520)
+	panel.position = Vector2(-380, -260)
+	lab_overlay.add_child(panel)
+	
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	panel.add_child(vbox)
+	
+	var title = Label.new()
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color(0.95, 0.80, 0.42))
+	title.text = "LABORATÓRIO DE TESTES — CÓDIGOS DE ANOMALIAS"
+	vbox.add_child(title)
+	
+	var sub = Label.new()
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_color_override("font_color", Color(0.70, 0.74, 0.70))
+	sub.text = "Clique em um código para testar isoladamente no 5º andar  |  [R] Reiniciar teste  |  [F4] Abrir/Fechar"
+	vbox.add_child(sub)
+	
+	var grid = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 7)
+	vbox.add_child(grid)
+	
+	var entries = [
+		["ANM-00", "Andar Normal (Referência)", StairwellSegment.AnomalyType.NONE],
+		["ANM-01", "Rosto na Janela da Porta", StairwellSegment.AnomalyType.DOOR_WINDOW_WATCHER],
+		["ANM-03", "Mãos na Porta Entreaberta", StairwellSegment.AnomalyType.HANDS_ON_DOOR],
+		["ANM-04", "Sombra Invisível na Parede", StairwellSegment.AnomalyType.INVISIBLE_CAST_SHADOW],
+		["ANM-05", "Pôster + Rosto na Janela", StairwellSegment.AnomalyType.HAUNTED_POSTER_WINDOW],
+		["ANM-06", "Passos do Andar de Cima", StairwellSegment.AnomalyType.UPPER_FLOOR_STALKER],
+		["ANM-07", "Decoração / Pôsteres Assombrados", StairwellSegment.AnomalyType.HAUNTED_DECOR_POSTERS],
+		["ANM-08", "Choque de Luz Vermelha", StairwellSegment.AnomalyType.RED_LIGHT_SHOCK],
+		["ANM-09", "Interfone Tocando Sozinho", StairwellSegment.AnomalyType.RINGING_INTERCOM],
+		["ANM-10", "Sensor Quebrado no Escuro", StairwellSegment.AnomalyType.BROKEN_SENSOR_DARK],
+		["EVT-01", "O Perseguidor (Subindo Escada)", -101],
+		["EVT-02", "Passos Fantasma Atrás de Você", -102],
+		["ATO-01", "Prólogo — Sala 1004 / Apagão", -201],
+		["ATO-03", "Epílogo — Portaria / Rua Chuvosa", -203]
+	]
+	for e in entries:
+		var btn = Button.new()
+		btn.text = "[%s]  %s" % [e[0], e[1]]
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.custom_minimum_size = Vector2(350, 36)
+		btn.add_theme_font_size_override("font_size", 14)
+		btn.pressed.connect(_run_lab_test.bind(e[0], e[1], e[2]))
+		grid.add_child(btn)
+	
+	var footer_row = HBoxContainer.new()
+	footer_row.add_theme_constant_override("separation", 12)
+	vbox.add_child(footer_row)
+	
+	var exit_lab_btn = Button.new()
+	exit_lab_btn.text = "SAIR DO MODO TESTE (VOLTAR AO JOGO NORMAL)"
+	exit_lab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	exit_lab_btn.custom_minimum_size = Vector2(0, 38)
+	exit_lab_btn.pressed.connect(func():
+		is_in_lab_mode = false
+		active_lab_code = ""
+		if ui_lab_badge:
+			ui_lab_badge.visible = false
+		_close_test_lab()
+	)
+	footer_row.add_child(exit_lab_btn)
+	
+	var close_btn = Button.new()
+	close_btn.text = "[ESC] Fechar"
+	close_btn.custom_minimum_size = Vector2(150, 38)
+	close_btn.pressed.connect(_close_test_lab)
+	footer_row.add_child(close_btn)
+
+func _open_test_lab() -> void:
+	if is_dying_or_resetting:
+		return
+	is_lab_open = true
+	lab_overlay.visible = true
+	player.controls_locked = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+func _close_test_lab() -> void:
+	if not is_lab_open:
+		return
+	is_lab_open = false
+	lab_overlay.visible = false
+	player.controls_locked = false
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _run_lab_test(code: String, label_name: String, test_id: int) -> void:
+	is_in_lab_mode = true
+	active_lab_code = code
+	active_lab_anom_type = test_id
+	_close_test_lab()
+	
+	# Clear any active Pursuer or overlays
+	pursuer_state = PursuerState.INACTIVE
+	pursuer_node.visible = false
+	if sfx_pursuer_breath:
+		sfx_pursuer_breath.stop()
+	
+	if ui_lab_badge:
+		ui_lab_badge.text = "TESTE [%s] %s   |   [R] Repetir   [F4] Lista" % [code, label_name]
+		ui_lab_badge.visible = true
+	
+	if test_id == -201:
+		# ATO-01: Prólogo Sala 1004
+		_start_new_run(false, true)
+		is_in_lab_mode = true
+		ui_lab_badge.visible = true
+		return
+	elif test_id == -203:
+		# ATO-03: Portaria e Rua Chuvosa
+		var ground_y = -float(TOP_FLOOR) * SEGMENT_HEIGHT
+		current_act = GameAct.ACT2_STAIRWELL
+		player.global_position = Vector3(-0.2, ground_y + 0.06, 1.1)
+		player.rotation = Vector3(0.0, PI, 0.0)
+		player.head_pivot.rotation = Vector3.ZERO
+		(floors[0] as StairwellSegment).trigger_main_sensor(8.0, true)
+		(floors[0] as StairwellSegment).unlock_ground_floor_exit()
+		return
+	
+	# Place player cleanly at the 5th-floor landing facing the door & stairs!
+	current_act = GameAct.ACT2_STAIRWELL
+	var test_floor = 5
+	var seg5 = floors[test_floor] as StairwellSegment
+	var seg6 = floors[test_floor + 1] as StairwellSegment
+	var seg4 = floors[test_floor - 1] as StairwellSegment
+	seg6.set_anomaly_runtime(StairwellSegment.AnomalyType.NONE)
+	seg4.set_anomaly_runtime(StairwellSegment.AnomalyType.NONE)
+	
+	var target_anom = test_id if test_id >= 0 else StairwellSegment.AnomalyType.NONE
+	seg5.setup_floor(test_floor, target_anom, true, false)
+	
+	var y5 = -float(TOP_FLOOR - test_floor) * SEGMENT_HEIGHT
+	player.global_position = Vector3(0.75, y5 + 0.06, 0.65)
+	player.rotation = Vector3(0.0, deg_to_rad(140.0), 0.0)
+	player.head_pivot.rotation = Vector3.ZERO
+	
+	if test_id == -101:
+		# EVT-01: Spawn Pursuer climbing from 2 floors below immediately!
+		_trigger_progressive_pursuer_event()
+	elif test_id == -102:
+		# EVT-02: Delayed Phantom Footsteps behind player
+		_trigger_delayed_phantom_steps_behind()
+
+func _build_main_and_pause_menu(parent: Control) -> void:
 	menu_overlay = ColorRect.new()
 	menu_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu_overlay.color = Color(0.0, 0.0, 0.0, 0.58)
-	canvas.add_child(menu_overlay)
+	menu_overlay.color = Color(0.0, 0.0, 0.0, 0.62)
+	parent.add_child(menu_overlay)
 	
 	var vbox = VBoxContainer.new()
 	vbox.set_anchors_preset(Control.PRESET_CENTER)
@@ -333,8 +664,9 @@ func _build_main_and_pause_menu(canvas: CanvasLayer) -> void:
 	
 	menu_title_label = Label.new()
 	menu_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_title_label.add_theme_font_size_override("font_size", 56)
-	menu_title_label.add_theme_color_override("font_color", Color(0.88, 0.88, 0.85))
+	menu_title_label.add_theme_font_override("font", font_title_retro)
+	menu_title_label.add_theme_font_size_override("font_size", 60)
+	menu_title_label.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
 	menu_title_label.text = "B R E U"
 	vbox.add_child(menu_title_label)
 	
@@ -356,6 +688,13 @@ func _build_main_and_pause_menu(canvas: CanvasLayer) -> void:
 	menu_play_btn.pressed.connect(_on_menu_play_pressed)
 	vbox.add_child(menu_play_btn)
 	
+	menu_skip_prologue_btn = Button.new()
+	menu_skip_prologue_btn.text = "IR DIRETO À ESCADARIA"
+	menu_skip_prologue_btn.custom_minimum_size = Vector2(0, 40)
+	menu_skip_prologue_btn.add_theme_font_size_override("font_size", 16)
+	menu_skip_prologue_btn.pressed.connect(_on_menu_skip_prologue_pressed)
+	vbox.add_child(menu_skip_prologue_btn)
+	
 	menu_restart_btn = Button.new()
 	menu_restart_btn.text = "REINICIAR (10º ANDAR)"
 	menu_restart_btn.custom_minimum_size = Vector2(0, 42)
@@ -373,6 +712,18 @@ func _build_main_and_pause_menu(canvas: CanvasLayer) -> void:
 			menu_controls_panel.visible = not menu_controls_panel.visible
 	)
 	vbox.add_child(controls_btn)
+	
+	var lab_btn = Button.new()
+	lab_btn.text = "LABORATÓRIO DE TESTES [F4]"
+	lab_btn.custom_minimum_size = Vector2(0, 40)
+	lab_btn.add_theme_font_size_override("font_size", 16)
+	lab_btn.pressed.connect(func():
+		menu_overlay.visible = false
+		is_in_menu = false
+		is_game_started = true
+		_open_test_lab()
+	)
+	vbox.add_child(lab_btn)
 	
 	var quit_btn = Button.new()
 	quit_btn.text = "SAIR"
@@ -446,11 +797,15 @@ func _show_menu(is_pause: bool) -> void:
 		menu_title_label.text = "PAUSADO"
 		menu_subtitle_label.text = "O BREU AGUARDA LÁ FORA"
 		menu_play_btn.text = "CONTINUAR"
+		if menu_skip_prologue_btn:
+			menu_skip_prologue_btn.visible = false
 		menu_restart_btn.visible = true
 	else:
 		menu_title_label.text = "B R E U"
-		menu_subtitle_label.text = "10º ANDAR — ESCADA DE EMERGÊNCIA"
+		menu_subtitle_label.text = "SALA 1004 — 02:47"
 		menu_play_btn.text = "JOGAR"
+		if menu_skip_prologue_btn:
+			menu_skip_prologue_btn.visible = true
 		menu_restart_btn.visible = false
 
 func _on_menu_play_pressed() -> void:
@@ -460,20 +815,24 @@ func _on_menu_play_pressed() -> void:
 	is_in_menu = false
 	is_game_started = true
 	menu_overlay.visible = false
-	ui_hint_label.visible = true
+	ui_hint_label.visible = false
 	player.controls_locked = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
-func _on_menu_restart_pressed() -> void:
-	_start_new_run(false)
+func _on_menu_skip_prologue_pressed() -> void:
+	_start_new_run(false, false)
 	_on_menu_play_pressed()
 
-func _build_keypad_ui(canvas: CanvasLayer) -> void:
+func _on_menu_restart_pressed() -> void:
+	_start_new_run(false, false)
+	_on_menu_play_pressed()
+
+func _build_keypad_ui(parent: Control) -> void:
 	keypad_overlay = ColorRect.new()
 	keypad_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	keypad_overlay.color = Color(0.0, 0.0, 0.0, 0.72)
+	keypad_overlay.color = Color(0.0, 0.0, 0.0, 0.76)
 	keypad_overlay.visible = false
-	canvas.add_child(keypad_overlay)
+	parent.add_child(keypad_overlay)
 	
 	var panel = PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
@@ -559,15 +918,22 @@ func _setup_global_audio() -> void:
 	sfx_ambient_3d_emitter.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
 	add_child(sfx_ambient_3d_emitter)
 
-func _start_new_run(play_wake_breath: bool) -> void:
+func _start_new_run(play_wake_breath: bool, start_in_prologue: bool = false) -> void:
 	is_dying_or_resetting = false
 	pursuer_state = PursuerState.INACTIVE
 	pursuer_node.visible = false
+	if sfx_pursuer_breath:
+		sfx_pursuer_breath.stop()
 	scare_entity_node.visible = false
 	pursuer_has_triggered_this_run = false
 	pursuer_event_cooldown = randf_range(16.0, 26.0)
 	lowest_floor_reached = TOP_FLOOR
 	ps1_shader_mat.set_shader_parameter("scare_intensity", 0.0)
+	
+	current_act = GameAct.ACT1_PROLOGUE if start_in_prologue else GameAct.ACT2_STAIRWELL
+	has_entered_stairwell_from_prologue = not start_in_prologue
+	if building_acts:
+		building_acts.reset_acts()
 	
 	# Shuffled anomaly deck guarantees you encounter diverse hauntings!
 	var deck = [
@@ -575,7 +941,6 @@ func _start_new_run(play_wake_breath: bool) -> void:
 		StairwellSegment.AnomalyType.RINGING_INTERCOM,
 		StairwellSegment.AnomalyType.BROKEN_SENSOR_DARK,
 		StairwellSegment.AnomalyType.HAUNTED_DECOR_POSTERS,
-		StairwellSegment.AnomalyType.STATIC_DARK_FIGURE,
 		StairwellSegment.AnomalyType.INVISIBLE_CAST_SHADOW,
 		StairwellSegment.AnomalyType.HAUNTED_POSTER_WINDOW,
 		StairwellSegment.AnomalyType.UPPER_FLOOR_STALKER,
@@ -614,7 +979,11 @@ func _start_new_run(play_wake_breath: bool) -> void:
 				else:
 					consecutive_locked += 1
 		
-		seg.setup_floor(f, anom, unlocked, (f == TOP_FLOOR))
+		var init_lit = (f == TOP_FLOOR and not start_in_prologue)
+		seg.setup_floor(f, anom, unlocked, init_lit)
+	
+	if floors.has(TOP_FLOOR):
+		(floors[TOP_FLOOR] as StairwellSegment).reset_top_hall_door_for_prologue(start_in_prologue)
 	
 	# Generate randomized 4-digit Padlock Code & scatter 4 Enigmatic Clues across floors 9..1!
 	discovered_clues.clear()
@@ -624,28 +993,56 @@ func _start_new_run(play_wake_breath: bool) -> void:
 	_refresh_notebook_ui()
 	_scatter_enigmatic_clues_for_run()
 	is_keypad_open = false
+	is_doc_open = false
 	entered_code = ""
 	if keypad_overlay:
 		keypad_overlay.visible = false
+	if doc_overlay:
+		doc_overlay.visible = false
 	
-	# Reset player to 10th floor landing
-	player.controls_locked = false
-	player.global_position = Vector3(-0.35, 0.06, 1.2)
-	player.rotation = Vector3(0.0, deg_to_rad(15.0), 0.0)
-	player.head_pivot.rotation = Vector3.ZERO
+	# Spawn player in Act 1 Office (fresh start) OR on 10th-floor Stairwell landing (after dying / skipping prologue)!
+	player.controls_locked = is_in_menu
+	if start_in_prologue:
+		player.global_position = Vector3(4.25, 0.06, 11.45)
+		player.rotation = Vector3(0.0, deg_to_rad(-88.0), 0.0)
+		player.head_pivot.rotation = Vector3(deg_to_rad(-4.0), 0.0, 0.0)
+	else:
+		player.global_position = Vector3(-0.35, 0.06, 1.2)
+		player.rotation = Vector3(0.0, deg_to_rad(15.0), 0.0)
+		player.head_pivot.rotation = Vector3.ZERO
 	player.scare_flash_light.visible = false
 	player.scare_flash_light.light_energy = 0.0
 	
 	ui_blackout_rect.color = Color(0.0, 0.0, 0.0, 0.0)
 	ui_victory_label.modulate.a = 0.0
+	if ui_title_card_label:
+		ui_title_card_label.modulate.a = 0.0
 	
 	if play_wake_breath and sfx_wake_pant:
 		sfx_wake_pant.play()
 
+func _on_act1_blackout_completed() -> void:
+	if player:
+		player.camera_shake = 0.026
+	if sfx_distant_building:
+		sfx_distant_building.stream = AudioSynth.make_distant_thunder()
+		sfx_distant_building.volume_db = 2.0
+		sfx_distant_building.pitch_scale = 0.88
+		sfx_distant_building.play()
+
+func _show_floating_title_card() -> void:
+	if not ui_title_card_label:
+		return
+	ui_title_card_label.modulate.a = 0.0
+	var tw = create_tween()
+	tw.tween_interval(0.45)
+	tw.tween_property(ui_title_card_label, "modulate:a", 0.92, 1.35)
+	tw.tween_interval(2.1)
+	tw.tween_property(ui_title_card_label, "modulate:a", 0.0, 1.65)
+
 func _pick_random_anomaly(floor_num: int, exclude_anom: int) -> int:
 	var pool = [
 		StairwellSegment.AnomalyType.DOOR_WINDOW_WATCHER,
-		StairwellSegment.AnomalyType.STATIC_DARK_FIGURE,
 		StairwellSegment.AnomalyType.HANDS_ON_DOOR,
 		StairwellSegment.AnomalyType.INVISIBLE_CAST_SHADOW,
 		StairwellSegment.AnomalyType.HAUNTED_POSTER_WINDOW,
@@ -691,25 +1088,13 @@ func _get_nearest_door_segment() -> StairwellSegment:
 	for check_f in [f, f + 1, f - 1]:
 		if floors.has(check_f):
 			var seg = floors[check_f] as StairwellSegment
-			if seg.can_interact_with_fire_door(player.global_position):
+			if seg.can_interact_with_fire_door(player):
 				return seg
 	return null
 
 func _scatter_enigmatic_clues_for_run() -> void:
+	# Option C Hybrid: 2 Realistic Building Documents (◈, ✕) + 2 Pure Visual Countable Tally Marks (☾, ▲)
 	var symbols = ["◈", "✕", "☾", "▲"]
-	var enigmas_by_digit = [
-		"O vazio do zero",
-		"Um único vulto na escada",
-		"Dois olhos atrás do vidro",
-		"Três batidas na porta de trás",
-		"Quatro passos no breu",
-		"Cinco dedos arranhando o ferro",
-		"Seis segundos até a luz morrer",
-		"Sete degraus abaixo de você",
-		"Oito batimentos no escuro",
-		"Nove portas trancadas"
-	]
-	
 	exit_code_digits.clear()
 	for i in range(4):
 		exit_code_digits.append(randi() % 10)
@@ -718,11 +1103,11 @@ func _scatter_enigmatic_clues_for_run() -> void:
 	var candidate_floors = [9, 8, 7, 6, 5, 4, 3, 2, 1]
 	candidate_floors.shuffle()
 	
-	# Ensure the ANTECAMARA_INSIDE clue floor does NOT have a haunted door anomaly so the player can enter it!
+	# ◈ & ✕ = Documents (POSTER_NOTE & ANTECAMARA_INSIDE); ☾ & ▲ = Visual Tally Marks (WALL_BLOOD & WINDOW_FUSE)
 	var spots = [
-		StairwellSegment.ClueSpot.WALL_BLOOD,
-		StairwellSegment.ClueSpot.ANTECAMARA_INSIDE,
 		StairwellSegment.ClueSpot.POSTER_NOTE,
+		StairwellSegment.ClueSpot.ANTECAMARA_INSIDE,
+		StairwellSegment.ClueSpot.WALL_BLOOD,
 		StairwellSegment.ClueSpot.WINDOW_FUSE
 	]
 	
@@ -744,7 +1129,26 @@ func _scatter_enigmatic_clues_for_run() -> void:
 		
 		var digit = exit_code_digits[i]
 		var seg_target = floors[chosen_f] as StairwellSegment
-		seg_target.set_enigmatic_clue(spots[i], symbols[i], enigmas_by_digit[digit])
+		if i == 0:
+			seg_target.set_enigmatic_clue(
+				spots[i], symbols[i], digit, true,
+				"REGISTRO DA PORTARIA — SETOR ◈",
+				"TROCA DE CÓDIGO NOTURNO — TORRE SUL\n\nO setor ◈ da trava do Térreo foi alterado para [ %d ].\nMantenha as portas corta-fogo fechadas durante a madrugada.\n\n— Portaria Noturna" % digit,
+				"Setor ◈ = %d  (%dº andar — Memorando)" % [digit, chosen_f]
+			)
+		elif i == 1:
+			seg_target.set_enigmatic_clue(
+				spots[i], symbols[i], digit, true,
+				"MANUTENÇÃO ELÉTRICA — SETOR ✕",
+				"ORDEM DE SERVIÇO — TRAVA TÉRREO\n\nCódigo do setor ✕ redefinido para [ %d ].\nObs: Os sensores do 5º ao 2º andar estão disparando\nmesmo com a escada vazia. Verificar fiação amanhã." % digit,
+				"Setor ✕ = %d  (%dº andar — Manutenção)" % [digit, chosen_f]
+			)
+		else:
+			seg_target.set_enigmatic_clue(
+				spots[i], symbols[i], digit, false,
+				"", "",
+				"Marcas riscadas na parede (%dº andar — conte os riscos)" % chosen_f
+			)
 
 func _open_keypad_ui() -> void:
 	if is_dying_or_resetting or is_keypad_open:
@@ -822,6 +1226,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_menu_play_pressed()
 		return
 	
+	if is_lab_open:
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode == KEY_F4):
+			_close_test_lab()
+		return
+	
+	if is_doc_open:
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode == KEY_E):
+			_close_document_reader()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_close_document_reader()
+		return
+	
 	if is_keypad_open:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
@@ -859,27 +1275,65 @@ func _unhandled_input(event: InputEvent) -> void:
 		pressed_interact = true
 	
 	if pressed_interact:
+		if building_acts and building_acts.try_interact_act1_or_act3(player):
+			return
+		var seg_top = floors[TOP_FLOOR] as StairwellSegment
+		if seg_top and seg_top.can_interact_with_top_hall_door(player):
+			if current_act == GameAct.ACT1_PROLOGUE and building_acts and not building_acts.has_triggered_blackout:
+				if seg_top.sfx_locked_rattle:
+					seg_top.sfx_locked_rattle.play()
+				return
+			seg_top.toggle_top_hall_door()
+			return
 		var p_f = _get_player_floor_index()
-		if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player.global_position):
+		if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player):
 			(floors[p_f] as StairwellSegment).answer_ringing_intercom()
+			return
+		if floors.has(p_f) and (floors[p_f] as StairwellSegment).try_interact_stairwell_prop(player):
 			return
 		var seg = _get_nearest_door_segment()
 		if seg:
 			# Passing player.is_crouching prevents opening/closing the door while crouched!
 			seg.toggle_fire_door(player.is_crouching)
 	
-	# [F1] Debug: Cycle all 10 anomalies on the floor the player is currently standing on
+	# [F4] Open Anomaly Test Lab (test any ANM-00..ANM-10, EVT-01..02, ATO-01/03 individually!)
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4:
+		_open_test_lab()
+		return
+	
+	# [R] Quick-Restart current Lab Test on Floor 5!
+	if is_in_lab_mode and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
+		if active_lab_code != "":
+			var keep_title = ui_lab_badge.text.split("   |")[0].replace("TESTE [%s] " % active_lab_code, "") if ui_lab_badge else ""
+			_run_lab_test(active_lab_code, keep_title, active_lab_anom_type)
+		return
+	
+	# [F1] Debug: Cycle all active anomalies on the floor the player is currently standing on
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
 		var f = _get_player_floor_index()
 		if f > 0 and floors.has(f):
 			var seg = floors[f] as StairwellSegment
 			var next_a = (seg.anomaly_type + 1) % 11
+			if next_a == StairwellSegment.AnomalyType.STATIC_DARK_FIGURE:
+				next_a = (next_a + 1) % 11
 			seg.set_anomaly_runtime(next_a)
 	
 	# [F2] Debug: Trigger the Progressive Pursuer Event from 2 floors below immediately!
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
-		if pursuer_state == PursuerState.INACTIVE:
+		if current_act == GameAct.ACT2_STAIRWELL and pursuer_state == PursuerState.INACTIVE:
 			_trigger_progressive_pursuer_event()
+	
+	# [F3] Debug: Teleport straight to Térreo & unlock exit door to preview Act 3 (Portaria & Rainy Street)!
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3:
+		var ground_y = -float(TOP_FLOOR) * SEGMENT_HEIGHT
+		current_act = GameAct.ACT2_STAIRWELL
+		pursuer_state = PursuerState.INACTIVE
+		pursuer_node.visible = false
+		player.global_position = Vector3(-0.2, ground_y + 0.06, 1.1)
+		player.rotation = Vector3(0.0, PI, 0.0)
+		player.head_pivot.rotation = Vector3.ZERO
+		(floors[0] as StairwellSegment).trigger_main_sensor(8.0, true)
+		(floors[0] as StairwellSegment).unlock_ground_floor_exit()
 
 func _on_floor_went_dark_after_visit(floor_num: int) -> void:
 	# Player visited a floor, retreated UP, and waited for its lights to turn OFF!
@@ -904,21 +1358,67 @@ func _on_request_upper_floor_anomaly(target_upper_floor: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_in_menu:
-		# Subtle slow atmospheric camera sway on the live 3D stairwell behind the title screen!
+		# Subtle slow atmospheric camera sway on the live 3D scene behind the title screen!
 		if player and not is_game_started:
 			var t_sec = Time.get_ticks_msec() * 0.001
-			player.rotation.y = deg_to_rad(18.0 + sin(t_sec * 0.35) * 6.0)
-			player.head_pivot.rotation.x = deg_to_rad(-10.0 + sin(t_sec * 0.25) * 2.5)
+			if current_act == GameAct.ACT1_PROLOGUE:
+				player.rotation.y = deg_to_rad(-88.0 + sin(t_sec * 0.32) * 5.0)
+				player.head_pivot.rotation.x = deg_to_rad(-4.0 + sin(t_sec * 0.24) * 2.0)
+			else:
+				player.rotation.y = deg_to_rad(18.0 + sin(t_sec * 0.35) * 6.0)
+				player.head_pivot.rotation.x = deg_to_rad(-10.0 + sin(t_sec * 0.25) * 2.5)
 		return
 	if is_dying_or_resetting or not player:
 		return
 	
+	# Seamless Physical Act Transitions (Zero Loading Screens!)
+	if current_act == GameAct.ACT1_PROLOGUE:
+		if player.global_position.z < 2.15 and abs(player.global_position.y) < 1.6:
+			current_act = GameAct.ACT2_STAIRWELL
+			has_entered_stairwell_from_prologue = true
+			(floors[TOP_FLOOR] as StairwellSegment).slam_and_lock_top_hall_door()
+			_show_floating_title_card()
+	elif current_act == GameAct.ACT2_STAIRWELL:
+		var ground_y = -float(TOP_FLOOR) * SEGMENT_HEIGHT
+		if abs(player.global_position.y - ground_y) < 2.2 and player.global_position.z > 2.65:
+			current_act = GameAct.ACT3_LOBBY_ESCAPE
+			pursuer_state = PursuerState.INACTIVE
+			pursuer_node.visible = false
+	
+	if building_acts:
+		building_acts.update_act3_player_tracking(player, delta)
+	
 	_update_interact_prompt()
 	_update_ambient_soundscape(delta)
-	_update_pursuer_event_spawner(delta)
-	_update_pursuer_state_machine(delta)
+	if current_act == GameAct.ACT2_STAIRWELL:
+		# Pause automatic random Pursuer spawns while inside Test Lab Mode so you can inspect anomalies in peace!
+		if not is_in_lab_mode:
+			_update_pursuer_event_spawner(delta)
+		_update_pursuer_state_machine(delta)
+	else:
+		for f in floors.keys():
+			(floors[f] as StairwellSegment).pause_back_door_timer = true
 
 func _update_ambient_soundscape(delta: float) -> void:
+	# Act 1 (Office/Hall) and Act 3 (Lobby/Rainy Street) have their own cozy/eerie acoustics without stairwell echo!
+	if current_act != GameAct.ACT2_STAIRWELL:
+		player.set_inside_small_room(true)
+		var target_vig_act = 0.72 if player.is_crouching else 0.48
+		current_vignette = lerp(current_vignette, target_vig_act, delta * 6.0)
+		ps1_shader_mat.set_shader_parameter("vignette_strength", current_vignette)
+		if sfx_ambient_drone:
+			sfx_ambient_drone.bus = "Muffled"
+			var target_db_act = -16.0
+			if current_act == GameAct.ACT1_PROLOGUE and building_acts and building_acts.has_triggered_blackout:
+				target_db_act = -8.5
+			elif current_act == GameAct.ACT3_LOBBY_ESCAPE and player.global_position.z > 12.2:
+				target_db_act = -28.0
+			sfx_ambient_drone.volume_db = lerp(sfx_ambient_drone.volume_db, target_db_act, delta * 3.0)
+		if sfx_darkness_pressure:
+			sfx_darkness_pressure.volume_db = lerp(sfx_darkness_pressure.volume_db, -46.0, delta * 4.0)
+		player_was_moving = player.is_moving_now
+		return
+	
 	var p_floor = _get_player_floor_index()
 	var p_seg = floors[p_floor] as StairwellSegment if floors.has(p_floor) else null
 	var closed_in_antecamara = (p_seg != null and p_seg.player_inside_antecamara and not p_seg.is_fire_door_open)
@@ -1003,27 +1503,68 @@ func _update_ambient_soundscape(delta: float) -> void:
 	else:
 		heartbeat_timer = 0.0
 
-func _update_interact_prompt() -> void:
-	var p_f = _get_player_floor_index()
-	if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player.global_position):
-		ui_interact_prompt.text = "[E] Atender Interfone"
-		if ui_crosshair:
-			ui_crosshair.color = Color(0.95, 0.35, 0.30, 0.85)
+func _set_crosshair_active(active: bool, col: Color = Color(0.98, 0.88, 0.56, 0.92)) -> void:
+	if not ui_crosshair:
 		return
+	if active:
+		ui_crosshair.size = Vector2(7, 7)
+		ui_crosshair.position = Vector2(-3.5, -3.5)
+		ui_crosshair.color = col
+	else:
+		ui_crosshair.size = Vector2(3, 3)
+		ui_crosshair.position = Vector2(-1.5, -1.5)
+		ui_crosshair.color = Color(0.85, 0.88, 0.85, 0.25)
+
+func _update_interact_prompt() -> void:
+	# 1. Act 1 (Office/Elevator) & Act 3 (Front Street Glass Doors) Prompts
+	if building_acts:
+		var act_prompt = building_acts.get_act1_or_act3_prompt(player)
+		if act_prompt != "":
+			ui_interact_prompt.text = act_prompt
+			_set_crosshair_active(true)
+			return
+	
+	# 2. Floor 10 Hall <-> Antecâmara Door Prompt
+	var seg_top = floors[TOP_FLOOR] as StairwellSegment
+	if seg_top and seg_top.can_interact_with_top_hall_door(player):
+		_set_crosshair_active(true)
+		if current_act == GameAct.ACT1_PROLOGUE and building_acts and not building_acts.has_triggered_blackout:
+			ui_interact_prompt.text = "Tente o elevador primeiro"
+		elif seg_top.is_top_hall_door_locked:
+			ui_interact_prompt.text = "Trancada por fora"
+		elif seg_top.is_top_hall_door_open:
+			ui_interact_prompt.text = "[E] Fechar Porta"
+		else:
+			ui_interact_prompt.text = "[E] Entrar na Escada de Emergência"
+		return
+	
+	var p_f = _get_player_floor_index()
+	if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player):
+		ui_interact_prompt.text = "[E] Atender Interfone"
+		_set_crosshair_active(true, Color(0.98, 0.35, 0.30, 0.92))
+		return
+	
+	if floors.has(p_f):
+		var prop_prompt = (floors[p_f] as StairwellSegment).get_stairwell_prop_prompt(player)
+		if prop_prompt != "":
+			ui_interact_prompt.text = prop_prompt
+			_set_crosshair_active(true)
+			return
 	
 	var seg = _get_nearest_door_segment()
 	if not seg:
 		ui_interact_prompt.text = ""
-		if ui_crosshair:
-			ui_crosshair.color = Color(0.85, 0.88, 0.85, 0.28)
+		_set_crosshair_active(false)
 		return
 	
-	if ui_crosshair:
-		ui_crosshair.color = Color(0.95, 0.94, 0.82, 0.82)
+	_set_crosshair_active(true)
 	
 	var holding = Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	if seg.is_ground_floor:
-		ui_interact_prompt.text = "[E] Trava Noturna — Digitar Senha"
+		if seg.is_fire_door_open:
+			ui_interact_prompt.text = ""
+		else:
+			ui_interact_prompt.text = "[E] Trava Noturna — Digitar Senha"
 	elif seg.is_door_being_forced and seg.player_inside_antecamara:
 		ui_interact_prompt.text = "SEGURANDO A PORTA!" if holding else "SEGURE [E] PARA TRAVAR A PORTA!"
 	elif player.is_crouching and seg.player_inside_antecamara and not seg.is_fire_door_open:
@@ -1095,6 +1636,9 @@ func _trigger_progressive_pursuer_event() -> void:
 	var start_pos = spawn_seg.to_global(Vector3(0.0, 0.0, 1.9))
 	pursuer_node.global_position = start_pos
 	pursuer_node.visible = true
+	pursuer_scrape_timer = 2.2
+	if sfx_pursuer_breath and not sfx_pursuer_breath.playing:
+		sfx_pursuer_breath.play()
 	
 	pursuer_waypoints.clear()
 	var top_goal = min(p_floor + 1, TOP_FLOOR)
@@ -1117,7 +1661,17 @@ func _update_pursuer_state_machine(delta: float) -> void:
 		(floors[f] as StairwellSegment).pause_back_door_timer = pursuer_active
 	
 	if not pursuer_active:
+		if sfx_pursuer_breath and sfx_pursuer_breath.playing:
+			sfx_pursuer_breath.stop()
 		return
+	
+	# Continuous eerie metal-rail claw scrapes while climbing & searching!
+	pursuer_scrape_timer -= delta
+	if pursuer_scrape_timer <= 0.0 and pursuer_state == PursuerState.CLIMBING_TO_PLAYER:
+		pursuer_scrape_timer = randf_range(3.2, 5.2)
+		if sfx_pursuer_scrape:
+			sfx_pursuer_scrape.pitch_scale = randf_range(0.86, 1.12)
+			sfx_pursuer_scrape.play()
 	
 	var t_sec = Time.get_ticks_msec() * 0.001
 	var p_floor = _get_player_floor_index()
@@ -1166,7 +1720,9 @@ func _update_pursuer_state_machine(delta: float) -> void:
 			target_seg.trigger_main_sensor(4.0, true)
 			
 			pursuer_state_timer -= delta
-			pursuer_head.rotation.z = deg_to_rad(sin(t_sec * 1.8) * 11.0)
+			# Unnerving Silent-Hill-style rapid nervous head twitches while peering through the wire-glass!
+			var twitch = sin(t_sec * 31.0) * 14.0 if fmod(t_sec * 1.7, 1.0) > 0.72 else sin(t_sec * 2.1) * 9.0
+			pursuer_head.rotation.z = deg_to_rad(22.0 + twitch)
 			
 			if target_seg.is_fire_door_open or not target_seg.is_player_hidden_in_blind_spot(player):
 				target_seg.is_fire_door_open = true
@@ -1180,6 +1736,10 @@ func _update_pursuer_state_machine(delta: float) -> void:
 					pursuer_state_timer = 2.65
 					target_seg.is_door_being_forced = true
 					target_seg.door_force_audio_timer = 0.0
+					if sfx_pursuer_snarl:
+						sfx_pursuer_snarl.play()
+					if sfx_pursuer_scrape:
+						sfx_pursuer_scrape.play()
 				else:
 					_begin_pursuer_leaving_upward(pursuer_target_floor)
 		
@@ -1188,7 +1748,7 @@ func _update_pursuer_state_machine(delta: float) -> void:
 			var target_seg = floors[pursuer_target_floor] as StairwellSegment
 			target_seg.trigger_main_sensor(4.0, true)
 			
-			var is_bracing = target_seg.can_interact_with_fire_door(player.global_position) and (Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+			var is_bracing = target_seg.can_interact_with_fire_door(player) and (Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 			
 			player.camera_shake = 0.018
 			ps1_shader_mat.set_shader_parameter("scare_intensity", 0.22 if is_bracing else 0.45)
@@ -1231,6 +1791,8 @@ func _finish_pursuer_at_upper_door(door_floor: int) -> void:
 	if floors.has(door_floor):
 		(floors[door_floor] as StairwellSegment).play_aggressive_door_slam()
 	pursuer_node.visible = false
+	if sfx_pursuer_breath:
+		sfx_pursuer_breath.stop()
 	pursuer_state = PursuerState.INACTIVE
 	ps1_shader_mat.set_shader_parameter("scare_intensity", 0.0)
 
@@ -1287,6 +1849,8 @@ func _on_haunting_ignored_kill(floor_num: int) -> void:
 	player.controls_locked = true
 	pursuer_state = PursuerState.INACTIVE
 	pursuer_node.visible = false
+	if sfx_pursuer_breath:
+		sfx_pursuer_breath.stop()
 	
 	# 1. Sudden bulb POP + pitch black silence ("O Segundo de Pavor")
 	if floors.has(floor_num):
@@ -1397,16 +1961,26 @@ func _hard_cut_blackout_and_restart() -> void:
 	pursuer_node.visible = false
 	
 	await get_tree().create_timer(1.75).timeout
-	_start_new_run(true)
+	# Never force the player to replay the Act 1 Office Prologue on death — wake up panting on Floor 10 stairwell!
+	_start_new_run(true, false)
 
 func _on_ground_floor_escaped() -> void:
+	pass
+
+func _on_act3_street_escape_completed() -> void:
 	if is_dying_or_resetting:
+		return
+	# Give the player 3.6 seconds out in the rain so they can glance back at the silent watcher inside the lobby glass!
+	await get_tree().create_timer(3.6).timeout
+	if is_dying_or_resetting or is_in_menu:
 		return
 	is_dying_or_resetting = true
 	player.controls_locked = true
 	
 	var fade = create_tween()
-	fade.tween_property(ui_blackout_rect, "color", Color(0.0, 0.0, 0.0, 1.0), 1.4)
-	fade.parallel().tween_property(ui_victory_label, "modulate:a", 1.0, 1.6)
-	await get_tree().create_timer(4.5).timeout
-	_start_new_run(false)
+	fade.tween_property(ui_blackout_rect, "color", Color(0.0, 0.0, 0.0, 1.0), 2.4)
+	fade.parallel().tween_property(ui_victory_label, "modulate:a", 1.0, 2.2)
+	await get_tree().create_timer(5.5).timeout
+	is_game_started = false
+	_start_new_run(false, true)
+	_show_menu(false)

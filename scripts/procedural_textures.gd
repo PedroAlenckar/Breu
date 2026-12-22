@@ -6,9 +6,30 @@ class_name ProceduralTextures
 
 static var _cache: Dictionary = {}
 
+static func _load_png_asset(filename: String) -> ImageTexture:
+	var res_path = "res://assets/textures/" + filename
+	var abs_path = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var img = Image.load_from_file(abs_path)
+		if img and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	if ResourceLoader.exists(res_path):
+		var loaded = load(res_path)
+		if loaded is ImageTexture:
+			return loaded
+		elif loaded is Texture2D:
+			var img2 = (loaded as Texture2D).get_image()
+			if img2 and not img2.is_empty():
+				return ImageTexture.create_from_image(img2)
+	return null
+
 static func get_concrete_texture() -> ImageTexture:
 	if _cache.has("concrete"):
 		return _cache["concrete"]
+	var png_tex = _load_png_asset("concrete_wall.png")
+	if png_tex:
+		_cache["concrete"] = png_tex
+		return png_tex
 	var img = Image.create(128, 128, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 101
@@ -42,6 +63,10 @@ static func get_step_texture() -> ImageTexture:
 static func get_fire_door_texture() -> ImageTexture:
 	if _cache.has("door"):
 		return _cache["door"]
+	var png_tex = _load_png_asset("fire_door.png")
+	if png_tex:
+		_cache["door"] = png_tex
+		return png_tex
 	var img = Image.create(128, 128, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 303
@@ -68,79 +93,136 @@ static func get_fire_door_texture() -> ImageTexture:
 static func get_handprint_texture() -> ImageTexture:
 	if _cache.has("hand"):
 		return _cache["hand"]
+	var png_tex = _load_png_asset("window_hand.png")
+	if png_tex:
+		_cache["hand"] = png_tex
+		return png_tex
 	var img = Image.create(96, 128, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 404
 	
-	var finger_tips = [Vector2(20, 34), Vector2(33, 16), Vector2(48, 12), Vector2(63, 18), Vector2(76, 32)]
-	var finger_bases = [Vector2(28, 60), Vector2(37, 48), Vector2(48, 46), Vector2(59, 48), Vector2(67, 58)]
+	# Long, gaunt, skeletal hand pressed & dragging down cold glass (NO cute stubby cartoon hand!)
+	var finger_tips = [Vector2(14, 52), Vector2(28, 12), Vector2(46, 6), Vector2(64, 14), Vector2(78, 30)]
+	var finger_mids = [Vector2(22, 66), Vector2(33, 36), Vector2(47, 32), Vector2(61, 37), Vector2(72, 48)]
+	var finger_bases = [Vector2(30, 80), Vector2(37, 56), Vector2(48, 54), Vector2(58, 56), Vector2(66, 64)]
 	
 	for y in range(128):
 		for x in range(96):
 			var p = Vector2(x, y)
 			var alpha = 0.0
-			var d_palm1 = (p - Vector2(48, 64)).length() / 18.0
-			var d_palm2 = (p - Vector2(52, 76)).length() / 15.0
+			# Narrow bony palm & wrist fading into dark shadow
+			var d_palm1 = Vector2((p.x - 48.0) / 16.0, (p.y - 72.0) / 19.0).length()
+			var d_palm2 = Vector2((p.x - 49.0) / 11.0, (p.y - 96.0) / 16.0).length()
 			if d_palm1 < 1.0:
-				alpha = max(alpha, (1.0 - d_palm1 * d_palm1) * 0.9)
+				alpha = max(alpha, (1.0 - d_palm1 * d_palm1) * 0.72)
 			if d_palm2 < 1.0:
-				alpha = max(alpha, (1.0 - d_palm2 * d_palm2) * 0.85)
+				alpha = max(alpha, (1.0 - d_palm2 * d_palm2) * 0.45)
 			
+			# Thin, crooked two-segment bony fingers + long cold condensation/grime streaks dragging downward
 			for f in range(5):
-				var a = finger_tips[f]
-				var b = finger_bases[f]
-				var ab = b - a
-				var t = clamp((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-				var closest = a + ab * t
-				var thickness = 4.2 if f > 0 else 4.8
-				var dist = (p - closest).length() / thickness
-				if dist < 1.0:
-					alpha = max(alpha, (1.0 - dist * dist) * 0.92)
-				if y > a.y and y < a.y + 72 and abs(x - a.x) < 3.2:
-					var smear = (1.0 - float(y - a.y) / 72.0) * (1.0 - abs(x - a.x) / 3.2) * 0.45
+				for seg_pair in [[finger_tips[f], finger_mids[f]], [finger_mids[f], finger_bases[f]]]:
+					var a: Vector2 = seg_pair[0]
+					var b: Vector2 = seg_pair[1]
+					var ab = b - a
+					var t = clamp((p - a).dot(ab) / max(ab.length_squared(), 0.001), 0.0, 1.0)
+					var closest = a + ab * t
+					var thickness = 2.8 if f > 0 else 3.4
+					var dist = (p - closest).length() / thickness
+					if dist < 1.0:
+						alpha = max(alpha, (1.0 - dist * dist) * 0.88)
+				var tip = finger_tips[f]
+				if y > tip.y and y < tip.y + 84 and abs(x - tip.x) < 2.6:
+					var smear = (1.0 - float(y - tip.y) / 84.0) * (1.0 - abs(x - tip.x) / 2.6) * 0.32
 					alpha = max(alpha, smear)
 			
 			if alpha > 0.04:
-				var grain = rng.randf_range(-0.12, 0.12)
-				var a_out = clamp(alpha + grain * 0.5, 0.0, 0.95)
-				var col = Color(0.68 + grain, 0.56 + grain * 0.5, 0.52 + grain * 0.5, a_out)
-				if alpha < 0.38:
-					col = Color(0.28, 0.05, 0.04, a_out * 0.85)
-				img.set_pixel(x, y, col)
+				var grain = rng.randf_range(-0.08, 0.08)
+				var a_out = clamp(alpha + grain * 0.4, 0.0, 0.88)
+				# Pale corpse-gray pressed flesh fading into filthy dark glass smudges
+				var tone = clamp(0.18 + alpha * 0.28 + grain, 0.05, 0.50)
+				img.set_pixel(x, y, Color(tone * 0.94, tone * 0.96, tone * 0.92, a_out))
 	
 	var tex = ImageTexture.create_from_image(img)
 	_cache["hand"] = tex
 	return tex
 
 static func get_peeking_face_texture() -> ImageTexture:
-	# Pale uncanny PS1 horror face with sunken dark eyes and hollow expression
+	# Uncanny-valley PS1 analog-horror human face: loads real generated PNG when available!
 	if _cache.has("face"):
 		return _cache["face"]
-	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var png_tex = _load_png_asset("peeking_face.png")
+	if png_tex:
+		_cache["face"] = png_tex
+		return png_tex
+	var w = 96
+	var h = 112
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 808
+	rng.seed = 8087
 	
-	for y in range(64):
-		for x in range(64):
-			var dx = (x - 32.0) / 18.0
-			var dy = (y - 33.0) / 24.0
-			var d = dx * dx + dy * dy
-			if d < 1.0:
-				var skin = (1.0 - d) * 0.65 + rng.randf_range(-0.06, 0.06)
-				var eye_l = Vector2(x - 23.5, y - 27.0).length() / 5.5
-				var eye_r = Vector2(x - 40.5, y - 27.0).length() / 5.5
-				var mouth = (abs(x - 32.0) / 6.0) * (abs(x - 32.0) / 6.0) + ((y - 46.0) / 9.5) * ((y - 46.0) / 9.5)
-				
-				if eye_l < 1.0 or eye_r < 1.0 or mouth < 1.0:
-					# Tiny pinprick pale pupil inside dark socket
-					if (eye_l < 0.25 or eye_r < 0.25):
-						img.set_pixel(x, y, Color(0.75, 0.75, 0.78, 0.95))
-					else:
-						img.set_pixel(x, y, Color(0.02, 0.01, 0.01, 0.95))
-				else:
-					img.set_pixel(x, y, Color(skin * 0.72, skin * 0.68, skin * 0.66, clamp((1.0 - d) * 1.3, 0.0, 0.92)))
+	for y in range(h):
+		for x in range(w):
+			# Anatomically gaunt human head profile (narrower jaw at bottom, wider temples)
+			var ny = (float(y) - 54.0) / 42.0
+			var jaw_taper = 1.0 - clamp((ny - 0.15) * 0.42, 0.0, 0.36)
+			var nx = (float(x) - 48.0) / (27.0 * jaw_taper)
+			var head_d = nx * nx + ny * ny
+			if head_d >= 1.0:
+				continue
+			
+			var edge_fade = clamp((1.0 - head_d) * 2.1, 0.0, 1.0)
+			# Dramatic top-down chiaroscuro lighting (forehead, cheekbones, nose bridge lit; deep hollow cheeks)
+			var brow_light = exp(-pow((nx) * 1.6, 2.0) - pow((ny + 0.52) * 3.0, 2.0)) * 0.56
+			var cheek_l = exp(-pow((nx + 0.48) * 3.2, 2.0) - pow((ny - 0.08) * 3.8, 2.0)) * 0.44
+			var cheek_r = exp(-pow((nx - 0.48) * 3.2, 2.0) - pow((ny - 0.05) * 3.8, 2.0)) * 0.42
+			var nose_bridge = exp(-pow((nx) * 9.5, 2.0) - pow((ny + 0.05) * 3.0, 2.0)) * 0.46
+			var chin_light = exp(-pow((nx) * 3.2, 2.0) - pow((ny - 0.72) * 4.5, 2.0)) * 0.28
+			
+			# Sunken dark hollows under cheekbones & nose shadow
+			var hollow_l = exp(-pow((nx + 0.56) * 3.8, 2.0) - pow((ny - 0.34) * 3.2, 2.0)) * 0.36
+			var hollow_r = exp(-pow((nx - 0.56) * 3.8, 2.0) - pow((ny - 0.34) * 3.2, 2.0)) * 0.36
+			var under_nose = exp(-pow((nx) * 6.0, 2.0) - pow((ny - 0.22) * 9.5, 2.0)) * 0.35
+			
+			var lum = clamp(0.14 + brow_light + cheek_l + cheek_r + nose_bridge + chin_light - hollow_l - hollow_r - under_nose, 0.02, 0.76)
+			
+			# Deep sunken eye sockets (wide dark hollows under heavy brow)
+			var sock_l = Vector2((float(x) - 35.5) / 9.5, (float(y) - 46.5) / 6.8).length()
+			var sock_r = Vector2((float(x) - 60.5) / 9.5, (float(y) - 45.5) / 6.2).length()
+			if sock_l < 1.0:
+				lum *= clamp(sock_l * sock_l * 0.55, 0.04, 1.0)
+			if sock_r < 1.0:
+				lum *= clamp(sock_r * sock_r * 0.55, 0.04, 1.0)
+			
+			# Narrow, asymmetrical human eyes staring straight ahead (left eye slightly wider than right!)
+			var eye_l = Vector2((float(x) - 36.0) / 5.2, (float(y) - 46.0) / 2.3).length()
+			var eye_r = Vector2((float(x) - 60.0) / 5.0, (float(y) - 45.5) / 1.75).length()
+			var is_eye = false
+			if eye_l < 1.0:
+				is_eye = true
+				var iris_l = Vector2(float(x) - 36.2, float(y) - 46.0).length()
+				lum = 0.02 if iris_l < 1.7 else 0.58 * (1.0 - eye_l * 0.35)
+			elif eye_r < 1.0:
+				is_eye = true
+				var iris_r = Vector2(float(x) - 59.8, float(y) - 45.5).length()
+				lum = 0.02 if iris_r < 1.55 else 0.54 * (1.0 - eye_r * 0.35)
+			
+			# Tense, slightly crooked narrow dark mouth (subtle uncanny teeth hint, NO cartoon oval!)
+			var mouth_y = 75.5 + (float(x) - 48.0) * 0.09 + sin((float(x) - 48.0) * 0.14) * 1.1
+			var mouth_dx = abs(float(x) - 48.0) / 12.5
+			var mouth_dy = abs(float(y) - mouth_y) / (2.4 * max(0.15, 1.0 - mouth_dx * mouth_dx))
+			if mouth_dx < 1.0 and mouth_dy < 1.0:
+				lum = 0.03
+				# Faint eerie teeth sliver in the narrow gap
+				if abs(float(y) - mouth_y) < 0.75 and mouth_dx < 0.65 and int(x) % 3 != 0:
+					lum = 0.24
+			
+			# Analog-horror low-light photographic grain & cold corpse tint
+			var grit = rng.randf_range(-0.045, 0.045)
+			var v = clamp(lum + grit, 0.01, 0.82)
+			var alpha = clamp(edge_fade * (1.0 if is_eye else 0.94), 0.0, 0.96)
+			img.set_pixel(x, y, Color(v * 0.88, v * 0.92, v * 0.86, alpha))
 	var tex = ImageTexture.create_from_image(img)
 	_cache["face"] = tex
 	return tex
@@ -149,6 +231,10 @@ static func get_poster_normal_texture() -> ImageTexture:
 	# Vintage building safety/evacuation notice poster with a worker portrait
 	if _cache.has("poster_norm"):
 		return _cache["poster_norm"]
+	var png_tex = _load_png_asset("poster_normal.png")
+	if png_tex:
+		_cache["poster_norm"] = png_tex
+		return png_tex
 	var img = Image.create(64, 96, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 911
@@ -189,9 +275,13 @@ static func get_poster_normal_texture() -> ImageTexture:
 	return tex
 
 static func get_poster_haunted_texture() -> ImageTexture:
-	# Distorted haunted version of the same poster: melted hollow eyes bleeding down, gaping scream mouth
+	# Distorted haunted version of the same poster: loads real generated PNG when available!
 	if _cache.has("poster_haunt"):
 		return _cache["poster_haunt"]
+	var png_tex = _load_png_asset("poster_haunted.png")
+	if png_tex:
+		_cache["poster_haunt"] = png_tex
+		return png_tex
 	var img = Image.create(64, 96, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 911
@@ -230,9 +320,13 @@ static func get_poster_haunted_texture() -> ImageTexture:
 	return tex
 
 static func get_evac_poster_normal() -> ImageTexture:
-	# Green & white "ROTA DE FUGA" stairwell diagram poster (stick figure walking down steps)
+	# Green & white "EM CASO DE INCÊNDIO" stairwell poster
 	if _cache.has("evac_norm"):
 		return _cache["evac_norm"]
+	var png_tex = _load_png_asset("poster_fire_normal.png")
+	if png_tex:
+		_cache["evac_norm"] = png_tex
+		return png_tex
 	var img = Image.create(64, 80, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 742
@@ -256,9 +350,13 @@ static func get_evac_poster_normal() -> ImageTexture:
 	return tex
 
 static func get_evac_poster_haunted() -> ImageTexture:
-	# Haunted version: dark blood-red background, stick figure chased by a towering black silhouette with glowing eyes!
+	# Haunted fire poster: dark crimson "NÃO OLHE PARA TRÁS"
 	if _cache.has("evac_haunt"):
 		return _cache["evac_haunt"]
+	var png_tex = _load_png_asset("poster_fire_haunted.png")
+	if png_tex:
+		_cache["evac_haunt"] = png_tex
+		return png_tex
 	var img = Image.create(64, 80, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 742
@@ -284,10 +382,32 @@ static func get_evac_poster_haunted() -> ImageTexture:
 	_cache["evac_haunt"] = tex
 	return tex
 
+static func get_rules_poster_normal() -> ImageTexture:
+	if _cache.has("rules_norm"):
+		return _cache["rules_norm"]
+	var png_tex = _load_png_asset("poster_rules_normal.png")
+	if png_tex:
+		_cache["rules_norm"] = png_tex
+		return png_tex
+	return get_poster_normal_texture()
+
+static func get_rules_poster_haunted() -> ImageTexture:
+	if _cache.has("rules_haunt"):
+		return _cache["rules_haunt"]
+	var png_tex = _load_png_asset("poster_rules_haunted.png")
+	if png_tex:
+		_cache["rules_haunt"] = png_tex
+		return png_tex
+	return get_poster_haunted_texture()
+
 static func get_missing_poster_normal() -> ImageTexture:
-	# Vintage faded "DESAPARECIDO" flyer with a blurred silhouette photo & tear-off strips at bottom
+	# Vintage faded "DESAPARECIDO" flyer: loads real full-bleed PNG when available!
 	if _cache.has("miss_norm"):
 		return _cache["miss_norm"]
+	var png_tex = _load_png_asset("poster_missing_normal.png")
+	if png_tex:
+		_cache["miss_norm"] = png_tex
+		return png_tex
 	var img = Image.create(64, 88, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 412
@@ -320,9 +440,13 @@ static func get_missing_poster_normal() -> ImageTexture:
 	return tex
 
 static func get_missing_poster_haunted() -> ImageTexture:
-	# Haunted flyer: face violently scratched out with black/red X and glowing red pinprick eyes!
+	# Macabre corrupted "DESAPARECIDO" flyer: loads real corrupted PNG when available!
 	if _cache.has("miss_haunt"):
 		return _cache["miss_haunt"]
+	var png_tex = _load_png_asset("poster_missing_haunted.png")
+	if png_tex:
+		_cache["miss_haunt"] = png_tex
+		return png_tex
 	var img = Image.create(64, 88, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 412
@@ -349,9 +473,13 @@ static func get_missing_poster_haunted() -> ImageTexture:
 	return tex
 
 static func get_warning_poster_normal() -> ImageTexture:
-	# Yellow & black industrial "ATENÇÃO / CUIDADO" hazard triangle poster
+	# Yellow & black industrial "ATENÇÃO / USE O CORRIMÃO" poster
 	if _cache.has("warn_norm"):
 		return _cache["warn_norm"]
+	var png_tex = _load_png_asset("poster_cipa_normal.png")
+	if png_tex:
+		_cache["warn_norm"] = png_tex
+		return png_tex
 	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 518
@@ -374,9 +502,13 @@ static func get_warning_poster_normal() -> ImageTexture:
 	return tex
 
 static func get_warning_poster_haunted() -> ImageTexture:
-	# Haunted hazard sign: blood-red backdrop with a wide staring horror eye inside the triangle!
+	# Haunted hazard sign: dark red "PERIGO / ESTÁ TE OLHANDO"
 	if _cache.has("warn_haunt"):
 		return _cache["warn_haunt"]
+	var png_tex = _load_png_asset("poster_cipa_haunted.png")
+	if png_tex:
+		_cache["warn_haunt"] = png_tex
+		return png_tex
 	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 518
@@ -653,3 +785,423 @@ static func _paint_blood_stroke(img: Image, a: Vector2, b: Vector2, radius: floa
 					if dl > drip_len - 4:
 						img.set_pixel(px - 1, py, Color(0.36, 0.012, 0.01, da * 0.85))
 						img.set_pixel(px + 1, py, Color(0.36, 0.012, 0.01, da * 0.85))
+
+static func get_carpet_texture() -> ImageTexture:
+	# Worn dark retro office hallway carpet (PS1 grainy burgundy/brown weave)
+	if _cache.has("office_carpet"):
+		return _cache["office_carpet"]
+	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 3101
+	for y in range(64):
+		for x in range(64):
+			var g = rng.randf_range(-0.035, 0.035)
+			var pattern = 0.025 if ((x / 8 + y / 8) % 2 == 0) else -0.015
+			var r = clamp(0.18 + pattern + g, 0.05, 0.35)
+			var gr = clamp(0.10 + pattern * 0.6 + g, 0.03, 0.22)
+			var b = clamp(0.10 + pattern * 0.6 + g, 0.03, 0.22)
+			img.set_pixel(x, y, Color(r, gr, b, 1.0))
+	var tex = ImageTexture.create_from_image(img)
+	_cache["office_carpet"] = tex
+	return tex
+
+static func get_lobby_tile_texture() -> ImageTexture:
+	# Worn retro checkered lobby stone tiles
+	if _cache.has("lobby_tiles"):
+		return _cache["lobby_tiles"]
+	var img = Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 3202
+	for y in range(64):
+		for x in range(64):
+			var g = rng.randf_range(-0.03, 0.03)
+			var is_light = ((x / 32 + y / 32) % 2 == 0)
+			var v = (0.28 if is_light else 0.11) + g
+			if x % 32 == 0 or y % 32 == 0:
+				v *= 0.55
+			img.set_pixel(x, y, Color(clamp(v, 0.04, 0.42), clamp(v * 0.98, 0.04, 0.42), clamp(v * 0.94, 0.04, 0.42), 1.0))
+	var tex = ImageTexture.create_from_image(img)
+	_cache["lobby_tiles"] = tex
+	return tex
+
+static func get_crt_screen_texture(is_static: bool = false) -> ImageTexture:
+	var key = "crt_static" if is_static else "crt_office"
+	if _cache.has(key):
+		return _cache[key]
+	var img = Image.create(64, 48, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 3303 if not is_static else 3309
+	for y in range(48):
+		for x in range(64):
+			if is_static:
+				var v = rng.randf_range(0.08, 0.55)
+				if y % 2 == 0:
+					v *= 0.72
+				img.set_pixel(x, y, Color(v * 0.85, v * 0.92, v, 1.0))
+			else:
+				# Retro 90s green-on-black terminal/spreadsheet
+				var col = Color(0.03, 0.10, 0.06, 1.0)
+				if y >= 4 and y <= 8 and x >= 4 and x <= 59:
+					col = Color(0.18, 0.65, 0.35, 1.0)
+				elif y >= 13 and y <= 40 and y % 4 == 0 and x >= 6 and x <= 54:
+					if rng.randf() > 0.18:
+						col = Color(0.22, 0.72, 0.38, 1.0)
+				img.set_pixel(x, y, col)
+	var tex = ImageTexture.create_from_image(img)
+	_cache[key] = tex
+	return tex
+
+# =============================================================================
+# DIEGETIC PS1 PIXEL-ART SIGNAGE, 7-SEGMENT LEDs & OPTION C CLUES
+# =============================================================================
+static func get_industrial_sign_font() -> SystemFont:
+	if _cache.has("font_industrial"):
+		return _cache["font_industrial"]
+	var f = SystemFont.new()
+	f.font_names = PackedStringArray(["Bahnschrift", "Arial Narrow", "Franklin Gothic Medium", "Impact", "Arial"])
+	f.font_weight = 700
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	_cache["font_industrial"] = f
+	return f
+
+static func get_paper_note_font() -> SystemFont:
+	if _cache.has("font_paper_note"):
+		return _cache["font_paper_note"]
+	var f = SystemFont.new()
+	f.font_names = PackedStringArray(["Consolas", "Courier New", "Lucida Console", "Monospace"])
+	f.font_weight = 600
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	_cache["font_paper_note"] = f
+	return f
+
+static func create_sign_label(parent: Node3D, text: String, pos: Vector3, rot_y: float, font_size: int, pixel_size: float, col: Color, is_lit_sign: bool = false, use_paper_font: bool = false) -> Label3D:
+	var lbl = Label3D.new()
+	lbl.position = pos
+	lbl.rotation.y = rot_y
+	lbl.font = get_paper_note_font() if use_paper_font else get_industrial_sign_font()
+	lbl.font_size = font_size
+	lbl.pixel_size = pixel_size
+	lbl.outline_size = 0
+	lbl.shaded = not is_lit_sign
+	lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	lbl.modulate = col
+	lbl.text = text
+	parent.add_child(lbl)
+	return lbl
+
+static func get_ps1_glint_texture() -> ImageTexture:
+	# Classic PS1 survival-horror item/document sparkle diamond (Resident Evil / Silent Hill style!)
+	if _cache.has("ps1_glint"):
+		return _cache["ps1_glint"]
+	var img = Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in range(16):
+		for x in range(16):
+			var dx = abs(float(x) - 7.5)
+			var dy = abs(float(y) - 7.5)
+			var star = max(0.0, 1.0 - (dx * 0.26 + dy * 0.26))
+			var cross = 0.0
+			if dx < 1.2 and dy < 7.0:
+				cross = max(cross, 1.0 - dy / 7.0)
+			if dy < 1.2 and dx < 7.0:
+				cross = max(cross, 1.0 - dx / 7.0)
+			var a = clamp(max(star * 1.15, cross * 0.95), 0.0, 1.0)
+			if a > 0.05:
+				img.set_pixel(x, y, Color(1.0, 0.93, 0.72, a))
+	var tex = ImageTexture.create_from_image(img)
+	_cache["ps1_glint"] = tex
+	return tex
+
+static func create_ps1_glint_node(parent: Node3D, pos: Vector3, size: float = 0.11) -> MeshInstance3D:
+	var mi = MeshInstance3D.new()
+	var q = QuadMesh.new()
+	q.size = Vector2(size, size)
+	mi.mesh = q
+	mi.position = pos
+	var mat = StandardMaterial3D.new()
+	mat.albedo_texture = get_ps1_glint_texture()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.no_depth_test = false
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+static func make_metal_plate_bg_texture(bg_col: Color, border_col: Color = Color(0.26, 0.28, 0.26)) -> ImageTexture:
+	var cache_key = "metal_bg_" + bg_col.to_html(false) + "_" + border_col.to_html(false)
+	if _cache.has(cache_key):
+		return _cache[cache_key]
+	var w = 64
+	var h = 32
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = hash(cache_key)
+	for y in range(h):
+		for x in range(w):
+			var g = rng.randf_range(-0.025, 0.025)
+			var is_b = (x < 2 or x >= w - 2 or y < 2 or y >= h - 2)
+			var base = border_col if is_b else bg_col
+			img.set_pixel(x, y, Color(clamp(base.r + g, 0.0, 1.0), clamp(base.g + g, 0.0, 1.0), clamp(base.b + g, 0.0, 1.0), 1.0))
+	for rx in [4, w - 6]:
+		for ry in [4, h - 6]:
+			_fill_rect(img, rx, ry, 2, 2, border_col.lightened(0.25))
+	var tex = ImageTexture.create_from_image(img)
+	_cache[cache_key] = tex
+	return tex
+
+static func make_led_display_texture(text: String, led_color: Color = Color(1.0, 0.16, 0.12)) -> ImageTexture:
+	var cache_key = "led_" + text + "_" + led_color.to_html(false)
+	if _cache.has(cache_key):
+		return _cache[cache_key]
+	var char_w = 18
+	var pad = 6
+	var w = max(48, text.length() * char_w + pad * 2)
+	var h = 34
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.03, 0.025, 0.03, 1.0))
+	
+	# 7-segment bitmasks: top(1), top-left(2), top-right(4), mid(8), bot-left(16), bot-right(32), bot(64)
+	var segs = {
+		"0": 1 | 2 | 4 | 16 | 32 | 64,
+		"1": 4 | 32,
+		"2": 1 | 4 | 8 | 16 | 64,
+		"3": 1 | 4 | 8 | 32 | 64,
+		"4": 2 | 4 | 8 | 32,
+		"5": 1 | 2 | 8 | 32 | 64,
+		"6": 1 | 2 | 8 | 16 | 32 | 64,
+		"7": 1 | 4 | 32,
+		"8": 1 | 2 | 4 | 8 | 16 | 32 | 64,
+		"9": 1 | 2 | 4 | 8 | 32 | 64,
+		"-": 8
+	}
+	var ghost_col = Color(led_color.r * 0.12, led_color.g * 0.12, led_color.b * 0.12, 1.0)
+	
+	for idx in range(text.length()):
+		var ch = text[idx]
+		var ox = pad + idx * char_w
+		if ch == ":":
+			_fill_rect(img, ox + 7, 10, 3, 3, led_color)
+			_fill_rect(img, ox + 7, 21, 3, 3, led_color)
+			continue
+		if ch == " ":
+			_fill_rect(img, ox + 7, 10, 3, 3, ghost_col)
+			_fill_rect(img, ox + 7, 21, 3, 3, ghost_col)
+			continue
+		var mask = segs.get(ch, 0)
+		_fill_rect(img, ox + 3, 5, 10, 2, led_color if (mask & 1) else ghost_col)   # top
+		_fill_rect(img, ox + 1, 7, 2, 9, led_color if (mask & 2) else ghost_col)    # top-left
+		_fill_rect(img, ox + 13, 7, 2, 9, led_color if (mask & 4) else ghost_col)   # top-right
+		_fill_rect(img, ox + 3, 16, 10, 2, led_color if (mask & 8) else ghost_col)  # mid
+		_fill_rect(img, ox + 1, 18, 2, 9, led_color if (mask & 16) else ghost_col)  # bot-left
+		_fill_rect(img, ox + 13, 18, 2, 9, led_color if (mask & 32) else ghost_col) # bot-right
+		_fill_rect(img, ox + 3, 27, 10, 2, led_color if (mask & 64) else ghost_col) # bot
+	
+	var tex = ImageTexture.create_from_image(img)
+	_cache[cache_key] = tex
+	return tex
+
+static func make_stencil_plate_texture(line1: String, line2: String, bg_col: Color, fg_col: Color, border_col: Color = Color(0.28, 0.30, 0.28)) -> ImageTexture:
+	var cache_key = "plate_" + line1 + "|" + line2 + "_" + bg_col.to_html(false) + "_" + fg_col.to_html(false)
+	if _cache.has(cache_key):
+		return _cache[cache_key]
+	var w = 160
+	var h = 64 if line2 != "" else 40
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = hash(cache_key)
+	
+	for y in range(h):
+		for x in range(w):
+			var g = rng.randf_range(-0.025, 0.025)
+			var is_border = (x < 2 or x >= w - 2 or y < 2 or y >= h - 2)
+			var base = border_col if is_border else bg_col
+			img.set_pixel(x, y, Color(clamp(base.r + g, 0.0, 1.0), clamp(base.g + g, 0.0, 1.0), clamp(base.b + g, 0.0, 1.0), 1.0))
+	
+	# Four corner rivets
+	for rx in [5, w - 7]:
+		for ry in [5, h - 7]:
+			_fill_rect(img, rx, ry, 2, 2, border_col.lightened(0.22))
+	
+	if line2 == "":
+		_draw_bitmap_text_centered(img, line1, h / 2 - 7, 2, fg_col)
+	else:
+		_draw_bitmap_text_centered(img, line1, 10, 2, fg_col)
+		_draw_bitmap_text_centered(img, line2, 36, 2, fg_col.darkened(0.12))
+	
+	var tex = ImageTexture.create_from_image(img)
+	_cache[cache_key] = tex
+	return tex
+
+static func make_document_prop_texture(symbol: String) -> ImageTexture:
+	var cache_key = "doc_prop_" + symbol
+	if _cache.has(cache_key):
+		return _cache[cache_key]
+	var w = 64
+	var h = 80
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = hash(cache_key) + 19
+	img.fill(Color(0, 0, 0, 0))
+	
+	# Aged paper sheet with slightly worn edges
+	for y in range(6, h - 4):
+		for x in range(6, w - 6):
+			var n = rng.randf_range(-0.03, 0.03)
+			var stain = 0.06 if (x > 42 and y > 54) else 0.0
+			img.set_pixel(x, y, Color(clamp(0.76 - stain + n, 0.4, 0.85), clamp(0.72 - stain + n, 0.35, 0.82), clamp(0.58 - stain + n, 0.25, 0.72), 1.0))
+	
+	# Masking tape strip at top center
+	_fill_rect(img, 22, 2, 20, 8, Color(0.65, 0.60, 0.44, 0.88))
+	# Red/dark header bar
+	_fill_rect(img, 10, 13, 44, 4, Color(0.22, 0.12, 0.10, 1.0))
+	# Simulated typed lines
+	for ly in [22, 27, 32, 39, 44, 49, 56, 61]:
+		var line_len = rng.randi_range(24, 42)
+		_fill_rect(img, 11, ly, line_len, 2, Color(0.16, 0.15, 0.14, 0.88))
+	
+	# Small dark red ink stamp in bottom-right corner
+	_fill_rect(img, 42, 62, 11, 9, Color(0.48, 0.10, 0.08, 0.82))
+	
+	var tex = ImageTexture.create_from_image(img)
+	_cache[cache_key] = tex
+	return tex
+
+static func make_tally_marks_texture(symbol: String, count: int) -> ImageTexture:
+	# Option C Visual Clue: ZERO cheesy text! Only a carved/smeared symbol + countable scratch/tally marks!
+	var cache_key = "tally_" + symbol + "_" + str(count)
+	if _cache.has(cache_key):
+		return _cache[cache_key]
+	var w = 192
+	var h = 128
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng = RandomNumberGenerator.new()
+	rng.seed = hash(cache_key) + 707
+	
+	# Dark dried-blood / rust-iron tone (more realistic & unsettling than bright neon red!)
+	var ink_col = Color(0.36, 0.04, 0.035, 0.94)
+	var edge_col = Color(0.22, 0.025, 0.02, 0.55)
+	
+	# 1. Draw the Symbol scratched at top-center (CX = 96, CY = 32)
+	var cx = 96
+	var cy = 30
+	if symbol == "◈":
+		_draw_rough_line(img, cx, cy - 17, cx + 16, cy, 3, ink_col, rng)
+		_draw_rough_line(img, cx + 16, cy, cx, cy + 17, 3, ink_col, rng)
+		_draw_rough_line(img, cx, cy + 17, cx - 16, cy, 3, ink_col, rng)
+		_draw_rough_line(img, cx - 16, cy, cx, cy - 17, 3, ink_col, rng)
+		_fill_rect(img, cx - 2, cy - 2, 5, 5, ink_col)
+	elif symbol == "✕":
+		_draw_rough_line(img, cx - 15, cy - 15, cx + 15, cy + 15, 3, ink_col, rng)
+		_draw_rough_line(img, cx + 15, cy - 15, cx - 15, cy + 15, 3, ink_col, rng)
+	elif symbol == "☾":
+		for a_i in range(28):
+			var ang = deg_to_rad(55.0 + float(a_i) * 9.0)
+			var px = int(cx + cos(ang) * 15.0)
+			var py = int(cy + sin(ang) * 15.0)
+			_fill_rect(img, px - 2, py - 2, 4, 4, ink_col)
+	else: # ▲
+		_draw_rough_line(img, cx, cy - 17, cx + 17, cy + 14, 3, ink_col, rng)
+		_draw_rough_line(img, cx + 17, cy + 14, cx - 17, cy + 14, 3, ink_col, rng)
+		_draw_rough_line(img, cx - 17, cy + 14, cx, cy - 17, 3, ink_col, rng)
+	
+	# Thin uneven divider scratch underneath symbol
+	_draw_rough_line(img, 54, 54, 138, 56, 2, edge_col, rng)
+	
+	# 2. Draw countable tally scratches (for 0: draw stark crossed empty circle Ø!)
+	if count <= 0:
+		for a_i in range(36):
+			var ang = float(a_i) / 36.0 * TAU
+			var px = int(96 + cos(ang) * 18.0)
+			var py = int(90 + sin(ang) * 18.0)
+			_fill_rect(img, px - 2, py - 2, 4, 4, ink_col)
+		_draw_rough_line(img, 74, 110, 118, 70, 3, ink_col, rng)
+	else:
+		# Group in 5s (classic prison-wall tally marks!) so 1..9 is crystal-clear to count under flickering light!
+		var groups = 2 if count > 5 else 1
+		var start_x = 46 if groups == 2 else 74
+		var remaining = count
+		for g_idx in range(groups):
+			var gx = start_x + g_idx * 60
+			var in_group = min(remaining, 5)
+			var verticals = min(in_group, 4)
+			for v_i in range(verticals):
+				var vx = gx + v_i * 11
+				var top_y = 66 + rng.randi_range(-3, 3)
+				var bot_y = 108 + rng.randi_range(-4, 5)
+				_draw_rough_line(img, vx + rng.randi_range(-1, 1), top_y, vx + rng.randi_range(-2, 2), bot_y, 3, ink_col, rng)
+			if in_group == 5:
+				# Diagonal 5th tally slash across the 4 vertical scratches!
+				_draw_rough_line(img, gx - 5, 102, gx + 39, 71, 3, ink_col, rng)
+			remaining -= in_group
+	
+	var tex = ImageTexture.create_from_image(img)
+	_cache[cache_key] = tex
+	return tex
+
+static func _fill_rect(img: Image, rx: int, ry: int, rw: int, rh: int, col: Color) -> void:
+	for y in range(ry, ry + rh):
+		for x in range(rx, rx + rw):
+			if x >= 0 and x < img.get_width() and y >= 0 and y < img.get_height():
+				img.set_pixel(x, y, col)
+
+static func _draw_rough_line(img: Image, x0: int, y0: int, x1: int, y1: int, thickness: int, col: Color, rng: RandomNumberGenerator) -> void:
+	var steps = max(abs(x1 - x0), abs(y1 - y0))
+	if steps <= 0:
+		return
+	for i in range(steps + 1):
+		var t = float(i) / float(steps)
+		var px = int(round(lerp(float(x0), float(x1), t))) + rng.randi_range(-1, 1)
+		var py = int(round(lerp(float(y0), float(y1), t)))
+		_fill_rect(img, px - thickness / 2, py - thickness / 2, thickness, thickness, col)
+
+static func _draw_bitmap_text_centered(img: Image, text: String, start_y: int, scale: int, col: Color) -> void:
+	var glyphs = {
+		"0": ["111", "101", "101", "101", "111"],
+		"1": ["010", "110", "010", "010", "111"],
+		"2": ["111", "001", "111", "100", "111"],
+		"3": ["111", "001", "111", "001", "111"],
+		"4": ["101", "101", "111", "001", "001"],
+		"5": ["111", "100", "111", "001", "111"],
+		"6": ["111", "100", "111", "101", "111"],
+		"7": ["111", "001", "001", "010", "010"],
+		"8": ["111", "101", "111", "101", "111"],
+		"9": ["111", "101", "111", "001", "111"],
+		"A": ["010", "101", "111", "101", "101"],
+		"B": ["110", "101", "110", "101", "110"],
+		"C": ["011", "100", "100", "100", "011"],
+		"D": ["110", "101", "101", "101", "110"],
+		"E": ["111", "100", "110", "100", "111"],
+		"F": ["111", "100", "110", "100", "100"],
+		"G": ["011", "100", "101", "101", "011"],
+		"H": ["101", "101", "111", "101", "101"],
+		"I": ["111", "010", "010", "010", "111"],
+		"L": ["100", "100", "100", "100", "111"],
+		"M": ["101", "111", "111", "101", "101"],
+		"N": ["111", "101", "101", "101", "101"],
+		"O": ["010", "101", "101", "101", "010"],
+		"P": ["110", "101", "110", "100", "100"],
+		"R": ["110", "101", "110", "101", "101"],
+		"S": ["011", "100", "010", "001", "110"],
+		"T": ["111", "010", "010", "010", "010"],
+		"U": ["101", "101", "101", "101", "111"],
+		"V": ["101", "101", "101", "101", "010"],
+		"º": ["110", "110", "000", "000", "000"],
+		"-": ["000", "000", "111", "000", "000"],
+		"↓": ["010", "010", "111", "010", "000"],
+		"↑": ["010", "111", "010", "010", "000"],
+		" ": ["000", "000", "000", "000", "000"]
+	}
+	var up = text.to_upper().replace("Á", "A").replace("Ã", "A").replace("Â", "A").replace("É", "E").replace("Ê", "E").replace("Í", "I").replace("Ó", "O").replace("Õ", "O").replace("Ú", "U").replace("Ç", "C")
+	var step = 4 * scale
+	var total_w = up.length() * step - scale
+	var start_x = (img.get_width() - total_w) / 2
+	for i in range(up.length()):
+		var ch = up[i]
+		var rows = glyphs.get(ch, glyphs[" "])
+		for ry in range(5):
+			for rx in range(3):
+				if rows[ry][rx] == "1":
+					_fill_rect(img, start_x + i * step + rx * scale, start_y + ry * scale, scale, scale, col)
