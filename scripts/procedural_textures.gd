@@ -8,19 +8,24 @@ static var _cache: Dictionary = {}
 
 static func _load_png_asset(filename: String) -> ImageTexture:
 	var res_path = "res://assets/textures/" + filename
-	var abs_path = ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img = Image.load_from_file(abs_path)
-		if img and not img.is_empty():
-			return ImageTexture.create_from_image(img)
+	# Prioritize ResourceLoader/load so exported .pck builds (Web/HTML5, mobile, desktop) always resolve assets!
 	if ResourceLoader.exists(res_path):
 		var loaded = load(res_path)
 		if loaded is ImageTexture:
 			return loaded
 		elif loaded is Texture2D:
-			var img2 = (loaded as Texture2D).get_image()
-			if img2 and not img2.is_empty():
-				return ImageTexture.create_from_image(img2)
+			var img = (loaded as Texture2D).get_image()
+			if img and not img.is_empty():
+				if img.is_compressed():
+					img.decompress()
+				return ImageTexture.create_from_image(img)
+	# Desktop/editor fallback for loose PNGs on disk
+	if not OS.has_feature("web"):
+		var abs_path = ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img_disk = Image.load_from_file(abs_path)
+			if img_disk and not img_disk.is_empty():
+				return ImageTexture.create_from_image(img_disk)
 	return null
 
 static func get_concrete_texture() -> ImageTexture:

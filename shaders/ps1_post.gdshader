@@ -14,18 +14,18 @@ float hash12(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// 4x4 Bayer matrix for classic PS1 dithering
+// 4x4 Bayer matrix for classic PS1 dithering (WebGL 2 / GLES 3 safe)
+const float BAYER_4X4[16] = float[16](
+	0.0, 8.0, 2.0, 10.0,
+	12.0, 4.0, 14.0, 6.0,
+	3.0, 11.0, 1.0, 9.0,
+	15.0, 7.0, 13.0, 5.0
+);
+
 float bayer4x4(vec2 uv) {
-	int x = int(mod(uv.x, 4.0));
-	int y = int(mod(uv.y, 4.0));
-	int index = x + y * 4;
-	float bayer[16] = float[16](
-		0.0, 8.0, 2.0, 10.0,
-		12.0, 4.0, 14.0, 6.0,
-		3.0, 11.0, 1.0, 9.0,
-		15.0, 7.0, 13.0, 5.0
-	);
-	return (bayer[index] / 16.0) - 0.5;
+	int x = clamp(int(mod(uv.x, 4.0)), 0, 3);
+	int y = clamp(int(mod(uv.y, 4.0)), 0, 3);
+	return (BAYER_4X4[x + y * 4] / 16.0) - 0.5;
 }
 
 void fragment() {

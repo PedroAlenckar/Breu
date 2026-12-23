@@ -14,6 +14,9 @@ mono_crash.*.json
 
 # Exported builds & temp files
 export_presets.cfg
+export_web/
+BREU_web.zip
+assets/models/raw_fbx/
 *.tmp
 *.log
 .DS_Store

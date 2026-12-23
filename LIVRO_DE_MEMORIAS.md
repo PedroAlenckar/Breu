@@ -6,7 +6,7 @@
 
 ## 1. Conceito & Identidade Visual
 * **Nome do Jogo:** **BREU**
-* **Engine:** Godot **4.5.1** (Forward Plus)
+* **Engine:** Godot **4.5.1** (GL Compatibility — PC + WebGL 2 / iPhone Safari)
 * **Estética:** Terror psicológico 3D estilo **PlayStation 1 / GameCube** (resolução interna `320x240`, *Bayer 4x4 dithering*, filtro `Nearest` sem anti-aliasing, texturas granuladas procedurais e vinheta claustrofóbica dinâmica que fecha ao agachar).
 * **Premissa:** Uma madrugada de tempestade e apagão. O elevador parou e a porta do **Térreo** está travada por uma **Trava Noturna de 4 dígitos**. Você começa no **10º Andar** e precisa descer pela escadaria pressurizada sobrevivendo às assombrações, ao Perseguidor e caçando as **4 pistas enigmáticas pintadas em sangue** (`◈`, `✕`, `☾`, `▲`) escondidas pelos andares (incluindo dentro das Antecâmaras) para destravar a saída.
 * **Pilares de Terror:**
@@ -71,7 +71,7 @@ Sorteio via **baralho embaralhado** a cada partida. Se ignorar uma assombração
   * **Ato 3 — Epílogo Jogável (`Portaria` + `Rua Chuvosa`):** Destravar o teclado do Térreo abre fisicamente a porta verde para a Portaria deserta (balcão, livro de ocorrências legível, rádio AM interativo, monitor de segurança em estática) → portas duplas de vidro para a calçada molhada sob poste alaranjado e chuva aberta → silhueta imóvel observando dentro do vidro da portaria ao olhar para trás.
 * **Pistas Híbridas (Opção C):** 2 documentos físicos legíveis em tela cheia (`[E]`, sem frases cafonas) + 2 marcas visuais contáveis na parede (`||||` / `Ø`) sem texto.
 * **Estilo PS1/CRT, Tipografia & Interação Direcional:**
-  * Shader [ps1_post.gdshader](file:///c:/Torre%2012/shaders/ps1_post.gdshader) atualizado para `426x240` (pixels quadrados 16:9), dithering Bayer 4×4, granulação CRT e aberração cromática sutil.
+  * Shader [ps1_post.gdshader](file:///C:/Breu/shaders/ps1_post.gdshader) atualizado para `426x240` (pixels quadrados 16:9), dithering Bayer 4×4, granulação CRT e aberração cromática sutil.
   * Barra de controles fixa no topo removida; UI 2D estilizada com tema retrô escuro; todas as placas 3D usam fonte industrial condensada `shaded = true` (escuridão preservada no breu).
   * Checagem de visão direcional (`is_looking_at`) em todas as interações + mira central reativa + *item glint* PS1 nos documentos e quadros de aviso.
   * Perseguidor redesenhado com silhueta corcunda/assimétrica + 3 novos sons 3D (respiração gutural, garras no ferro e grunhido).
@@ -79,7 +79,26 @@ Sorteio via **baralho embaralhado** a cada partida. Se ignorar uma assombração
 * **Assets PNG Reais (`assets/textures/`):** Concreto real, porta corta-fogo, rosto sombrio, mão no vidro e pôster fotográfico brasileiro `ALUGA-SE SALAS — TORRE SUL` (normal + macabro), sem telefones ou nomes pessoais legíveis.
 
 ## 6. Próximos Passos Planejados
-* **Mais Pôsteres Fotográficos Reais:** Quando a cota de geração de imagens resetar, substituir os cartazes gráficos simples por mais anúncios fotográficos retrô anos 90 no nível do pôster da Torre Sul (sem telefones/nomes).
+* **Exportação Web (HTML5) para iPhone / Safari — PREPARAÇÃO CONCLUÍDA:**
+  1. Renderizador alterado para **`GL Compatibility` (WebGL 2)** em `project.godot` + orientação paisagem mobile e shader `ps1_post.gdshader` seguro para GLSL ES 3.00 / Safari.
+  2. **Controles Touch multi-toque automáticos (`scripts/touch_controls.gd`)** implementados (invisíveis no PC; ativação automática em iPhone/iPad/Android/touch): joystick esquerdo com corrida automática na borda, arraste direito para câmera, botões `E / USAR` (toque + segurar para travar porta contra o Perseguidor), `AGACHAR` (toggle), `NOTAS` e `PAUSA`.
+  3. `procedural_textures.gd` prioriza `ResourceLoader.exists` / `load(...)` para o `.pck` na Web, áudio desbloqueia no 1º toque (`JOGAR`) no Safari iOS e botão `SAIR` fica oculto na Web.
+  4. **Próximo passo do criador:** Exportar **Web (Single-Threaded, `Thread Support` desligado)** no Godot 4.5.1 e subir no **itch.io** ou **GitHub Pages**.
+* **Mais Pôsteres Fotográficos Reais:** Substituir os cartazes gráficos simples (que o usuário não curtiu tanto quanto o da Torre Sul) por mais anúncios comerciais fotográficos retrô anos 90 (naturais, sem cartaz de desaparecido, sem telefones nem nomes pessoais).
 * **Samples Reais de Áudio (`assets/sfx/`):** Substituir os sons sintéticos que soam artificiais por gravações reais CC0 (Freesound/Pixabay) mantendo os barramentos DSP.
-* **Modelos 3D (`.glb` em `assets/models/`):** Importar modelo animado de Mixamo/Sketchfab para o Perseguidor e props-chave com o shader PS1 aplicado.
+* **Modelos 3D (`.scn` / Mixamo em `assets/models/`):** **Perseguidor e entidade de susto 3D já atualizados com o modelo animado `Maynard` do Mixamo** (`assets/models/pursuer_maynard.scn`, 1,44 MB otimizado com texturas PS1 256×256 `Nearest` e 3 animações: `walk` / *Mutant Walking*, `idle` / *Thriller Idle* e `attack` / *Mutant Punch*; backups `.fbx` originais preservados em `assets/models/raw_fbx/` com `.gdignore`). Próximo passo opcional: props-chave 3D.
 * **Fase 2 (Opcional no futuro):** Aumentar agressividade das luzes/Perseguidor quando o jogador volta subindo do Térreo após descobrir a trava.
+
+---
+
+## 7. Memória de Contexto & Preferências Inegociáveis do Criador
+* **Pasta Oficial do Projeto:** `C:\Breu` (renomeada de `C:\Torre 12`)
+* **Repositório GitHub:** `https://github.com/PedroAlenckar/Breu` (branch `main`, último commit `5a5c86e`)
+* **Executável do Godot:** `"C:\Users\Pedro Alencar\Documents\Godot\Godot_v4.5.1-stable_win64.exe"` (usar `--headless --path "C:\Breu" --log-file ... --quit-after 3` via `Start-Process -Wait -NoNewWindow` no PowerShell 5.1 para validar).
+* **O que o criador EXIGE manter / evitar:**
+  * **Comunicação:** Português do Brasil, direta e objetiva.
+  * **NUNCA** colocar números de telefone/celular reais nem nomes pessoais legíveis em pôsteres ou documentos (risco jurídico/LGPD).
+  * **NUNCA** usar cartazes de "Desaparecido" — apenas **anúncios comerciais e informativos naturais de prédio** (estilo o pôster fotográfico `ALUGA-SE SALAS — TORRE SUL`, que o criador amou!).
+  * **NUNCA** reativar `ANM-02` (`STATIC_DARK_FIGURE`), som de respiração ao correr, barra de controles fixa no topo, texto vermelho na morte (manter Opção A: corte seco pro preto → acordar ofegante no 10º andar da escada, sem repetir o prólogo), nem luz fixa iluminando o patamar no breu.
+  * **NUNCA** implementar Fase 2 de dificuldade agora (usuário pediu explicitamente para deixar para depois).
+  * **MANTER** checagem direcional (`is_looking_at`) nas interações, leitor de documentos `[E]`, Laboratório de Testes `[F4]` (códigos `ANM-00`..`ANM-10`, `EVT-01`..`EVT-02`, `ATO-01`/`ATO-03`), e agachado + `[E]` exclusivamente para travar porta contra o Perseguidor.

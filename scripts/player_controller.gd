@@ -20,6 +20,10 @@ var step_accum: float = 0.0
 var controls_locked: bool = false
 var is_crouching: bool = false
 var camera_shake: float = 0.0
+var is_touch_device: bool = false
+var touch_move_vec: Vector2 = Vector2.ZERO
+var touch_sprint: bool = false
+var touch_crouch_toggled: bool = false
 
 func _ready() -> void:
 	add_to_group("player")
@@ -60,7 +64,8 @@ func _ready() -> void:
 	
 	# Footsteps routed through the concrete Stairwell Reverb bus (switches to dry Master inside Antecâmara!)
 	sfx_step = AudioSynth.create_player(self, AudioSynth.make_footstep(), "Stairwell", -4.5)
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	if not is_touch_device:
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
 func set_inside_small_room(inside: bool) -> void:
 	if sfx_step:
@@ -79,8 +84,16 @@ func is_looking_at(target_world_pos: Vector3, max_dist: float, min_dot: float = 
 	var cam_fwd = -camera.global_transform.basis.z.normalized()
 	return cam_fwd.dot(to_target / dist) >= min_dot
 
-func _unhandled_input(event: InputEvent) -> void:
+func apply_touch_look(relative: Vector2) -> void:
 	if controls_locked:
+		return
+	var touch_sens = mouse_sensitivity * 1.75
+	rotate_y(-relative.x * touch_sens)
+	head_pivot.rotate_x(-relative.y * touch_sens)
+	head_pivot.rotation.x = clamp(head_pivot.rotation.x, deg_to_rad(-80.0), deg_to_rad(80.0))
+
+func _unhandled_input(event: InputEvent) -> void:
+	if controls_locked or is_touch_device:
 		return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * mouse_sensitivity)
@@ -106,8 +119,8 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	
-	# Crouch (Ctrl or C) for hiding in the Antecâmara blind spot!
-	is_crouching = Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)
+	# Crouch (Ctrl, C, or Touch Toggle) for hiding in the Antecâmara blind spot!
+	is_crouching = Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C) or touch_crouch_toggled
 	var target_eye_y = CROUCH_EYE_Y if is_crouching else STAND_EYE_Y
 	head_pivot.position.y = lerp(head_pivot.position.y, target_eye_y, delta * 10.0)
 	
@@ -120,12 +133,15 @@ func _physics_process(delta: float) -> void:
 		input_vec.x -= 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		input_vec.x += 1.0
-	input_vec = input_vec.normalized()
+	if input_vec == Vector2.ZERO and touch_move_vec.length() > 0.08:
+		input_vec = touch_move_vec
+	if input_vec.length() > 1.0:
+		input_vec = input_vec.normalized()
 	
 	var speed = WALK_SPEED
 	if is_crouching:
 		speed = CROUCH_SPEED
-	elif Input.is_key_pressed(KEY_SHIFT):
+	elif Input.is_key_pressed(KEY_SHIFT) or touch_sprint:
 		speed = SPRINT_SPEED
 	
 	var move_dir = (transform.basis * Vector3(input_vec.x, 0.0, input_vec.y)).normalized()

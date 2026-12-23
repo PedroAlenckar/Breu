@@ -41,6 +41,10 @@ var menu_play_btn: Button
 var menu_skip_prologue_btn: Button
 var menu_restart_btn: Button
 var menu_controls_panel: PanelContainer
+var menu_controls_label: Label
+var touch_controls: TouchControls
+var is_touch_hold_interact: bool = false
+var _web_audio_unlocked: bool = false
 var ui_crosshair: ColorRect
 var notebook_panel: PanelContainer
 var notebook_label: Label
@@ -87,11 +91,13 @@ var darkness_pressure_level: float = 0.0
 
 # 3D Scare Prop (used for "O Puxão no Breu" close-up grab)
 var scare_entity_node: Node3D
+var scare_anim_player: AnimationPlayer
 
 # Physical 3D Pursuer State Machine (Slow, Audio-Driven, Climbs Floor-by-Floor!)
 enum PursuerState { INACTIVE, CLIMBING_TO_PLAYER, CHECKING_DOOR_WINDOW, FORCING_DOOR, LEAVING_UPWARD }
 var pursuer_state: int = PursuerState.INACTIVE
 var pursuer_node: Node3D
+var pursuer_anim_player: AnimationPlayer
 var pursuer_head: Node3D
 var pursuer_arm_l: Node3D
 var pursuer_arm_r: Node3D
@@ -217,36 +223,53 @@ func _setup_player() -> void:
 	player = PlayerController.new()
 	add_child(player)
 
+func _play_pursuer_anim(anim_name: String, speed: float = 1.0) -> void:
+	if not pursuer_anim_player or not pursuer_anim_player.has_animation(anim_name):
+		return
+	if pursuer_anim_player.current_animation != anim_name or not pursuer_anim_player.is_playing():
+		pursuer_anim_player.play(anim_name, 0.22, speed)
+	else:
+		pursuer_anim_player.speed_scale = speed
+
 func _setup_pursuer_and_scare_entities() -> void:
-	var p_mat = StandardMaterial3D.new()
-	p_mat.albedo_color = Color(0.01, 0.01, 0.012)
-	p_mat.roughness = 0.95
+	var maynard_scene: PackedScene = null
+	if ResourceLoader.exists("res://assets/models/pursuer_maynard.scn"):
+		maynard_scene = load("res://assets/models/pursuer_maynard.scn") as PackedScene
 	
-	var fmat = StandardMaterial3D.new()
-	fmat.albedo_texture = ProceduralTextures.get_peeking_face_texture()
-	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	
-	# 1. Physical 3D Pursuer (Grotesque, hunched, asymmetrical gaunt silhouette with long clawed arms!)
+	# 1. Physical 3D Pursuer (Animated Mixamo Maynard with PS1 textures, or procedural fallback)
 	pursuer_node = Node3D.new()
-	pursuer_node.scale = Vector3(1.04, 1.16, 1.04)
 	pursuer_node.visible = false
 	add_child(pursuer_node)
 	
-	var parts = StairwellSegment.build_grotesque_pursuer_figure(pursuer_node, p_mat)
-	pursuer_head = parts["head"]
-	pursuer_arm_l = parts["arm_l"]
-	pursuer_arm_r = parts["arm_r"]
-	pursuer_leg_l = parts["leg_l"]
-	pursuer_leg_r = parts["leg_r"]
-	
-	var p_face = MeshInstance3D.new()
-	var pf_quad = QuadMesh.new()
-	pf_quad.size = Vector2(0.24, 0.34)
-	p_face.mesh = pf_quad
-	p_face.position = Vector3(0.0, 0.0, 0.115)
-	p_face.material_override = fmat
-	pursuer_head.add_child(p_face)
+	if maynard_scene:
+		pursuer_node.scale = Vector3(1.12, 1.12, 1.12)
+		var model_inst = maynard_scene.instantiate()
+		pursuer_node.add_child(model_inst)
+		pursuer_anim_player = model_inst.get_node_or_null("AnimationPlayer") as AnimationPlayer
+		if pursuer_anim_player:
+			pursuer_anim_player.play("idle")
+	else:
+		var p_mat = StandardMaterial3D.new()
+		p_mat.albedo_color = Color(0.01, 0.01, 0.012)
+		p_mat.roughness = 0.95
+		var fmat = StandardMaterial3D.new()
+		fmat.albedo_texture = ProceduralTextures.get_peeking_face_texture()
+		fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		pursuer_node.scale = Vector3(1.04, 1.16, 1.04)
+		var parts = StairwellSegment.build_grotesque_pursuer_figure(pursuer_node, p_mat)
+		pursuer_head = parts["head"]
+		pursuer_arm_l = parts["arm_l"]
+		pursuer_arm_r = parts["arm_r"]
+		pursuer_leg_l = parts["leg_l"]
+		pursuer_leg_r = parts["leg_r"]
+		var p_face = MeshInstance3D.new()
+		var pf_quad = QuadMesh.new()
+		pf_quad.size = Vector2(0.24, 0.34)
+		p_face.mesh = pf_quad
+		p_face.position = Vector3(0.0, 0.0, 0.115)
+		p_face.material_override = fmat
+		pursuer_head.add_child(p_face)
 	
 	# Realistic distance-attenuated footsteps + wet guttural breathing + metal handrail scrapes + door snarl!
 	pursuer_step_stream_l = AudioSynth.make_pursuer_single_step()
@@ -260,17 +283,34 @@ func _setup_pursuer_and_scare_entities() -> void:
 	sfx_pursuer_scrape.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
 	sfx_pursuer_snarl = AudioSynth.create_player_3d(pursuer_node, AudioSynth.make_pursuer_choking_snarl(), 3.5, 20.0, "Stairwell", 2.0)
 	
-	# 2. Dedicated Close-Up Scare Entity for "O Puxão no Breu" jumpscare (same grotesque form!)
+	# 2. Dedicated Close-Up Scare Entity for "O Puxão no Breu" jumpscare (same animated Maynard!)
 	scare_entity_node = Node3D.new()
 	scare_entity_node.visible = false
 	add_child(scare_entity_node)
 	
-	var s_parts = StairwellSegment.build_grotesque_pursuer_figure(scare_entity_node, p_mat)
-	var s_face = MeshInstance3D.new()
-	s_face.mesh = pf_quad
-	s_face.position = Vector3(0.0, 0.0, 0.118)
-	s_face.material_override = fmat
-	s_parts["head"].add_child(s_face)
+	if maynard_scene:
+		scare_entity_node.scale = Vector3(1.08, 1.08, 1.08)
+		var scare_inst = maynard_scene.instantiate()
+		scare_entity_node.add_child(scare_inst)
+		scare_anim_player = scare_inst.get_node_or_null("AnimationPlayer") as AnimationPlayer
+		if scare_anim_player:
+			scare_anim_player.play("attack")
+	else:
+		var p_mat2 = StandardMaterial3D.new()
+		p_mat2.albedo_color = Color(0.01, 0.01, 0.012)
+		p_mat2.roughness = 0.95
+		var fmat2 = StandardMaterial3D.new()
+		fmat2.albedo_texture = ProceduralTextures.get_peeking_face_texture()
+		fmat2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fmat2.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		var s_parts = StairwellSegment.build_grotesque_pursuer_figure(scare_entity_node, p_mat2)
+		var s_face = MeshInstance3D.new()
+		var sf_quad = QuadMesh.new()
+		sf_quad.size = Vector2(0.24, 0.34)
+		s_face.mesh = sf_quad
+		s_face.position = Vector3(0.0, 0.0, 0.118)
+		s_face.material_override = fmat2
+		s_parts["head"].add_child(s_face)
 
 func _create_retro_theme() -> Theme:
 	font_title_retro = SystemFont.new()
@@ -421,10 +461,34 @@ func _setup_post_process_and_ui() -> void:
 	ui_title_card_label.text = "B R E U"
 	ui_root.add_child(ui_title_card_label)
 	
+	touch_controls = TouchControls.new()
+	touch_controls.touch_mode_activated.connect(_on_touch_mode_activated)
+	touch_controls.look_dragged.connect(func(rel: Vector2):
+		if player:
+			player.apply_touch_look(rel)
+	)
+	touch_controls.interact_pressed.connect(_trigger_interact_action)
+	touch_controls.interact_hold_changed.connect(func(h: bool): is_touch_hold_interact = h)
+	touch_controls.crouch_toggled.connect(func():
+		if player and not player.controls_locked:
+			player.touch_crouch_toggled = not player.touch_crouch_toggled
+	)
+	touch_controls.notebook_toggled.connect(_toggle_notebook)
+	touch_controls.pause_requested.connect(func():
+		if not is_in_menu and not is_dying_or_resetting:
+			_show_menu(true)
+	)
+	ui_root.add_child(touch_controls)
+	if touch_controls.touch_enabled and player:
+		player.is_touch_device = true
+		if notebook_panel:
+			notebook_panel.position.y = 78
+	
 	_build_document_reader_ui(ui_root)
 	_build_test_lab_ui(ui_root)
 	_build_keypad_ui(ui_root)
 	_build_main_and_pause_menu(ui_root)
+	_refresh_controls_help_text()
 
 func _build_document_reader_ui(parent: Control) -> void:
 	doc_overlay = ColorRect.new()
@@ -475,6 +539,7 @@ func _open_document_reader(title: String, body: String) -> void:
 	doc_overlay.visible = true
 	ui_interact_prompt.text = ""
 	player.controls_locked = true
+	_sync_touch_controls_visibility()
 
 func _close_document_reader() -> void:
 	if not is_doc_open:
@@ -482,6 +547,7 @@ func _close_document_reader() -> void:
 	is_doc_open = false
 	doc_overlay.visible = false
 	player.controls_locked = false
+	_sync_touch_controls_visibility()
 
 func _build_test_lab_ui(parent: Control) -> void:
 	# Small unobtrusive corner badge shown ONLY while testing in Lab Mode
@@ -583,6 +649,7 @@ func _open_test_lab() -> void:
 	lab_overlay.visible = true
 	player.controls_locked = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_sync_touch_controls_visibility()
 
 func _close_test_lab() -> void:
 	if not is_lab_open:
@@ -590,7 +657,8 @@ func _close_test_lab() -> void:
 	is_lab_open = false
 	lab_overlay.visible = false
 	player.controls_locked = false
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	_capture_mouse_if_desktop()
+	_sync_touch_controls_visibility()
 
 func _run_lab_test(code: String, label_name: String, test_id: int) -> void:
 	is_in_lab_mode = true
@@ -729,6 +797,7 @@ func _build_main_and_pause_menu(parent: Control) -> void:
 	quit_btn.text = "SAIR"
 	quit_btn.custom_minimum_size = Vector2(0, 42)
 	quit_btn.add_theme_font_size_override("font_size", 18)
+	quit_btn.visible = not OS.has_feature("web")
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	vbox.add_child(quit_btn)
 	
@@ -743,6 +812,7 @@ func _build_main_and_pause_menu(parent: Control) -> void:
 	clbl.add_theme_color_override("font_color", Color(0.82, 0.84, 0.80))
 	clbl.text = "[WASD] Andar   |   [SHIFT] Correr   |   [CTRL] Agachar\n[E] Porta / Interfone   |   [TAB] Notas   |   [ESC] Pausar\n\n• Viu algo errado? Volte ao andar de cima e espere a luz apagar.\n• Ouviu passos subindo? Esconda-se numa antecâmara.\n• Descubra os 4 símbolos para destravar o Térreo."
 	menu_controls_panel.add_child(clbl)
+	menu_controls_label = clbl
 	
 	# QoL Sliders: Mouse Sensitivity & Master Volume
 	var settings_box = VBoxContainer.new()
@@ -792,6 +862,7 @@ func _show_menu(is_pause: bool) -> void:
 	ui_interact_prompt.text = ""
 	player.controls_locked = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_sync_touch_controls_visibility()
 	
 	if is_pause:
 		menu_title_label.text = "PAUSADO"
@@ -809,6 +880,7 @@ func _show_menu(is_pause: bool) -> void:
 		menu_restart_btn.visible = false
 
 func _on_menu_play_pressed() -> void:
+	_ensure_web_audio_unlocked()
 	if sfx_keypad_beep:
 		sfx_keypad_beep.pitch_scale = 0.72
 		sfx_keypad_beep.play()
@@ -817,7 +889,58 @@ func _on_menu_play_pressed() -> void:
 	menu_overlay.visible = false
 	ui_hint_label.visible = false
 	player.controls_locked = false
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	_capture_mouse_if_desktop()
+	_sync_touch_controls_visibility()
+
+func _on_touch_mode_activated() -> void:
+	if player:
+		player.is_touch_device = true
+	if notebook_panel:
+		notebook_panel.position.y = 78
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_refresh_controls_help_text()
+	_sync_touch_controls_visibility()
+
+func _refresh_controls_help_text() -> void:
+	if not menu_controls_label:
+		return
+	if touch_controls and touch_controls.touch_enabled:
+		menu_controls_label.text = "Lado Esquerdo: Andar / Correr (empurre até a borda)\nLado Direito: Girar câmera   |   [E]: Usar / Segurar porta\n[AGACHAR]: Alternar   |   [NOTAS] / [PAUSA] no topo\n\n• Viu algo errado? Volte ao andar de cima e espere a luz apagar.\n• Ouviu passos subindo? Esconda-se numa antecâmara.\n• Descubra os 4 símbolos para destravar o Térreo."
+	else:
+		menu_controls_label.text = "[WASD] Andar   |   [SHIFT] Correr   |   [CTRL] Agachar\n[E] Porta / Interfone   |   [TAB] Notas   |   [ESC] Pausar\n\n• Viu algo errado? Volte ao andar de cima e espere a luz apagar.\n• Ouviu passos subindo? Esconda-se numa antecâmara.\n• Descubra os 4 símbolos para destravar o Térreo."
+
+func _capture_mouse_if_desktop() -> void:
+	if touch_controls and touch_controls.touch_enabled:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	else:
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _sync_touch_controls_visibility() -> void:
+	if not touch_controls:
+		return
+	var active = (
+		not is_in_menu
+		and not is_keypad_open
+		and not is_doc_open
+		and not is_lab_open
+		and not is_dying_or_resetting
+		and player != null
+		and not player.controls_locked
+	)
+	touch_controls.set_gameplay_active(active)
+
+func _ensure_web_audio_unlocked() -> void:
+	if _web_audio_unlocked:
+		return
+	_web_audio_unlocked = true
+	# Safari iOS / Web browsers suspend Web Audio until the first user gesture.
+	if OS.has_feature("web"):
+		if sfx_ambient_drone:
+			sfx_ambient_drone.stop()
+			sfx_ambient_drone.play()
+		if sfx_darkness_pressure:
+			sfx_darkness_pressure.stop()
+			sfx_darkness_pressure.play()
 
 func _on_menu_skip_prologue_pressed() -> void:
 	_start_new_run(false, false)
@@ -1002,6 +1125,11 @@ func _start_new_run(play_wake_breath: bool, start_in_prologue: bool = false) -> 
 	
 	# Spawn player in Act 1 Office (fresh start) OR on 10th-floor Stairwell landing (after dying / skipping prologue)!
 	player.controls_locked = is_in_menu
+	player.touch_crouch_toggled = false
+	player.touch_move_vec = Vector2.ZERO
+	player.touch_sprint = false
+	is_touch_hold_interact = false
+	_sync_touch_controls_visibility()
 	if start_in_prologue:
 		player.global_position = Vector3(4.25, 0.06, 11.45)
 		player.rotation = Vector3(0.0, deg_to_rad(-88.0), 0.0)
@@ -1161,6 +1289,7 @@ func _open_keypad_ui() -> void:
 	keypad_status_label.text = "Digite os 4 dígitos [0-9] ou clique"
 	keypad_status_label.add_theme_color_override("font_color", Color(0.75, 0.72, 0.65))
 	_refresh_keypad_display()
+	_sync_touch_controls_visibility()
 
 func _close_keypad_ui() -> void:
 	if not is_keypad_open:
@@ -1168,7 +1297,8 @@ func _close_keypad_ui() -> void:
 	is_keypad_open = false
 	keypad_overlay.visible = false
 	player.controls_locked = false
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	_capture_mouse_if_desktop()
+	_sync_touch_controls_visibility()
 
 func _refresh_keypad_display() -> void:
 	var out = ""
@@ -1236,6 +1366,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_document_reader()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			_close_document_reader()
+		elif event is InputEventScreenTouch and event.pressed:
+			_close_document_reader()
 		return
 	
 	if is_keypad_open:
@@ -1263,9 +1395,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	
 	# [TAB] Toggle Clue Notebook!
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB:
-		is_notebook_open = not is_notebook_open
-		if notebook_panel:
-			notebook_panel.visible = is_notebook_open
+		_toggle_notebook()
 		return
 	
 	var pressed_interact = false
@@ -1275,26 +1405,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		pressed_interact = true
 	
 	if pressed_interact:
-		if building_acts and building_acts.try_interact_act1_or_act3(player):
-			return
-		var seg_top = floors[TOP_FLOOR] as StairwellSegment
-		if seg_top and seg_top.can_interact_with_top_hall_door(player):
-			if current_act == GameAct.ACT1_PROLOGUE and building_acts and not building_acts.has_triggered_blackout:
-				if seg_top.sfx_locked_rattle:
-					seg_top.sfx_locked_rattle.play()
-				return
-			seg_top.toggle_top_hall_door()
-			return
-		var p_f = _get_player_floor_index()
-		if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player):
-			(floors[p_f] as StairwellSegment).answer_ringing_intercom()
-			return
-		if floors.has(p_f) and (floors[p_f] as StairwellSegment).try_interact_stairwell_prop(player):
-			return
-		var seg = _get_nearest_door_segment()
-		if seg:
-			# Passing player.is_crouching prevents opening/closing the door while crouched!
-			seg.toggle_fire_door(player.is_crouching)
+		_trigger_interact_action()
 	
 	# [F4] Open Anomaly Test Lab (test any ANM-00..ANM-10, EVT-01..02, ATO-01/03 individually!)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4:
@@ -1370,6 +1481,13 @@ func _physics_process(delta: float) -> void:
 		return
 	if is_dying_or_resetting or not player:
 		return
+	
+	if touch_controls and touch_controls.touch_enabled:
+		player.touch_move_vec = touch_controls.move_vector
+		player.touch_sprint = touch_controls.is_sprinting
+	else:
+		player.touch_move_vec = Vector2.ZERO
+		player.touch_sprint = false
 	
 	# Seamless Physical Act Transitions (Zero Loading Screens!)
 	if current_act == GameAct.ACT1_PROLOGUE:
@@ -1515,13 +1633,47 @@ func _set_crosshair_active(active: bool, col: Color = Color(0.98, 0.88, 0.56, 0.
 		ui_crosshair.position = Vector2(-1.5, -1.5)
 		ui_crosshair.color = Color(0.85, 0.88, 0.85, 0.25)
 
+func _toggle_notebook() -> void:
+	if is_in_menu or is_dying_or_resetting or is_keypad_open or is_doc_open or is_lab_open:
+		return
+	is_notebook_open = not is_notebook_open
+	if notebook_panel:
+		notebook_panel.visible = is_notebook_open
+
+func _trigger_interact_action() -> void:
+	if is_dying_or_resetting or not player or player.controls_locked:
+		return
+	if building_acts and building_acts.try_interact_act1_or_act3(player):
+		return
+	var seg_top = floors[TOP_FLOOR] as StairwellSegment
+	if seg_top and seg_top.can_interact_with_top_hall_door(player):
+		if current_act == GameAct.ACT1_PROLOGUE and building_acts and not building_acts.has_triggered_blackout:
+			if seg_top.sfx_locked_rattle:
+				seg_top.sfx_locked_rattle.play()
+			return
+		seg_top.toggle_top_hall_door()
+		return
+	var p_f = _get_player_floor_index()
+	if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player):
+		(floors[p_f] as StairwellSegment).answer_ringing_intercom()
+		return
+	if floors.has(p_f) and (floors[p_f] as StairwellSegment).try_interact_stairwell_prop(player):
+		return
+	var seg = _get_nearest_door_segment()
+	if seg:
+		# Passing player.is_crouching prevents opening/closing the door while crouched!
+		seg.toggle_fire_door(player.is_crouching)
+
 func _update_interact_prompt() -> void:
+	var door_forced_now = false
 	# 1. Act 1 (Office/Elevator) & Act 3 (Front Street Glass Doors) Prompts
 	if building_acts:
 		var act_prompt = building_acts.get_act1_or_act3_prompt(player)
 		if act_prompt != "":
 			ui_interact_prompt.text = act_prompt
 			_set_crosshair_active(true)
+			if touch_controls:
+				touch_controls.update_visual_hints(true, player.is_crouching, false)
 			return
 	
 	# 2. Floor 10 Hall <-> Antecâmara Door Prompt
@@ -1536,12 +1688,16 @@ func _update_interact_prompt() -> void:
 			ui_interact_prompt.text = "[E] Fechar Porta"
 		else:
 			ui_interact_prompt.text = "[E] Entrar na Escada de Emergência"
+		if touch_controls:
+			touch_controls.update_visual_hints(true, player.is_crouching, false)
 		return
 	
 	var p_f = _get_player_floor_index()
 	if floors.has(p_f) and (floors[p_f] as StairwellSegment).can_interact_with_intercom(player):
 		ui_interact_prompt.text = "[E] Atender Interfone"
 		_set_crosshair_active(true, Color(0.98, 0.35, 0.30, 0.92))
+		if touch_controls:
+			touch_controls.update_visual_hints(true, player.is_crouching, false)
 		return
 	
 	if floors.has(p_f):
@@ -1549,23 +1705,28 @@ func _update_interact_prompt() -> void:
 		if prop_prompt != "":
 			ui_interact_prompt.text = prop_prompt
 			_set_crosshair_active(true)
+			if touch_controls:
+				touch_controls.update_visual_hints(true, player.is_crouching, false)
 			return
 	
 	var seg = _get_nearest_door_segment()
 	if not seg:
 		ui_interact_prompt.text = ""
 		_set_crosshair_active(false)
+		if touch_controls:
+			touch_controls.update_visual_hints(false, player.is_crouching, false)
 		return
 	
 	_set_crosshair_active(true)
 	
-	var holding = Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var holding = Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or is_touch_hold_interact
 	if seg.is_ground_floor:
 		if seg.is_fire_door_open:
 			ui_interact_prompt.text = ""
 		else:
 			ui_interact_prompt.text = "[E] Trava Noturna — Digitar Senha"
 	elif seg.is_door_being_forced and seg.player_inside_antecamara:
+		door_forced_now = true
 		ui_interact_prompt.text = "SEGURANDO A PORTA!" if holding else "SEGURE [E] PARA TRAVAR A PORTA!"
 	elif player.is_crouching and seg.player_inside_antecamara and not seg.is_fire_door_open:
 		ui_interact_prompt.text = "TRAVANDO A PORTA [E]" if holding else "Agachado — Segure [E] para travar | Levante [CTRL] para abrir"
@@ -1577,6 +1738,9 @@ func _update_interact_prompt() -> void:
 		ui_interact_prompt.text = "[E] Abrir Porta"
 	else:
 		ui_interact_prompt.text = "[E] Porta Corta-Fogo"
+	
+	if touch_controls:
+		touch_controls.update_visual_hints(ui_interact_prompt.text != "", player.is_crouching, door_forced_now)
 
 func _trigger_delayed_phantom_steps_behind() -> void:
 	if not player or not sfx_phantom_behind:
@@ -1718,11 +1882,13 @@ func _update_pursuer_state_machine(delta: float) -> void:
 			# Keep the outside stairwell light SOLIDLY ON so you can clearly see him outside the door window!
 			var target_seg = floors[pursuer_target_floor] as StairwellSegment
 			target_seg.trigger_main_sensor(4.0, true)
+			_play_pursuer_anim("idle", 1.0)
 			
 			pursuer_state_timer -= delta
 			# Unnerving Silent-Hill-style rapid nervous head twitches while peering through the wire-glass!
-			var twitch = sin(t_sec * 31.0) * 14.0 if fmod(t_sec * 1.7, 1.0) > 0.72 else sin(t_sec * 2.1) * 9.0
-			pursuer_head.rotation.z = deg_to_rad(22.0 + twitch)
+			if pursuer_head:
+				var twitch = sin(t_sec * 31.0) * 14.0 if fmod(t_sec * 1.7, 1.0) > 0.72 else sin(t_sec * 2.1) * 9.0
+				pursuer_head.rotation.z = deg_to_rad(22.0 + twitch)
 			
 			if target_seg.is_fire_door_open or not target_seg.is_player_hidden_in_blind_spot(player):
 				target_seg.is_fire_door_open = true
@@ -1747,8 +1913,9 @@ func _update_pursuer_state_machine(delta: float) -> void:
 			# Keep outside stairwell light ON while he forces the door!
 			var target_seg = floors[pursuer_target_floor] as StairwellSegment
 			target_seg.trigger_main_sensor(4.0, true)
+			_play_pursuer_anim("attack", 1.25)
 			
-			var is_bracing = target_seg.can_interact_with_fire_door(player) and (Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+			var is_bracing = target_seg.can_interact_with_fire_door(player) and (Input.is_key_pressed(KEY_E) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or is_touch_hold_interact)
 			
 			player.camera_shake = 0.018
 			ps1_shader_mat.set_shader_parameter("scare_intensity", 0.22 if is_bracing else 0.45)
@@ -1814,12 +1981,14 @@ func _move_pursuer_along_waypoints(delta: float, move_speed: float, step_interva
 		pursuer_node.rotate_y(PI)
 	
 	# Slow heavy limb stride & echoing step audio
-	var t_sec = Time.get_ticks_msec() * 0.001
-	var swing = sin(t_sec * 8.5) * 0.55
-	pursuer_arm_l.rotation.x = swing
-	pursuer_arm_r.rotation.x = -swing
-	pursuer_leg_l.rotation.x = -swing
-	pursuer_leg_r.rotation.x = swing
+	_play_pursuer_anim("walk", 1.15)
+	if pursuer_arm_l and pursuer_arm_r and pursuer_leg_l and pursuer_leg_r:
+		var t_sec = Time.get_ticks_msec() * 0.001
+		var swing = sin(t_sec * 8.5) * 0.55
+		pursuer_arm_l.rotation.x = swing
+		pursuer_arm_r.rotation.x = -swing
+		pursuer_leg_l.rotation.x = -swing
+		pursuer_leg_r.rotation.x = swing
 	
 	pursuer_step_timer -= delta
 	if pursuer_step_timer <= 0.0:
@@ -1847,6 +2016,7 @@ func _on_haunting_ignored_kill(floor_num: int) -> void:
 		return
 	is_dying_or_resetting = true
 	player.controls_locked = true
+	_sync_touch_controls_visibility()
 	pursuer_state = PursuerState.INACTIVE
 	pursuer_node.visible = false
 	if sfx_pursuer_breath:
@@ -1873,6 +2043,8 @@ func _on_haunting_ignored_kill(floor_num: int) -> void:
 	scare_entity_node.look_at(Vector3(player.global_position.x, scare_pos.y, player.global_position.z), Vector3.UP)
 	scare_entity_node.rotate_y(PI)
 	scare_entity_node.visible = true
+	if scare_anim_player and scare_anim_player.has_animation("attack"):
+		scare_anim_player.play("attack", 0.0, 1.4)
 	
 	# Whip camera 180 degrees to stare straight into the entity's face!
 	var whip_tween = create_tween()
@@ -1900,6 +2072,7 @@ func _trigger_pursuer_jumpscare() -> void:
 		return
 	is_dying_or_resetting = true
 	player.controls_locked = true
+	_sync_touch_controls_visibility()
 	pursuer_state = PursuerState.INACTIVE
 	
 	# Place Pursuer inches from player face, snap camera to him, lift player up violently!
@@ -1909,6 +2082,7 @@ func _trigger_pursuer_jumpscare() -> void:
 	pursuer_node.look_at(Vector3(player.global_position.x, pursuer_node.global_position.y, player.global_position.z), Vector3.UP)
 	pursuer_node.rotate_y(PI)
 	pursuer_node.visible = true
+	_play_pursuer_anim("attack", 1.4)
 	
 	player.scare_flash_light.visible = true
 	player.scare_flash_light.light_energy = 3.8
@@ -1929,6 +2103,7 @@ func _on_back_door_kill(_floor_num: int, door_world_pos: Vector3) -> void:
 		return
 	is_dying_or_resetting = true
 	player.controls_locked = true
+	_sync_touch_controls_visibility()
 	pursuer_state = PursuerState.INACTIVE
 	
 	# Whip camera toward the opening back door & drag player into the dark corridor!
@@ -1936,6 +2111,8 @@ func _on_back_door_kill(_floor_num: int, door_world_pos: Vector3) -> void:
 	scare_entity_node.look_at(Vector3(player.global_position.x, scare_entity_node.global_position.y, player.global_position.z), Vector3.UP)
 	scare_entity_node.rotate_y(PI)
 	scare_entity_node.visible = true
+	if scare_anim_player and scare_anim_player.has_animation("attack"):
+		scare_anim_player.play("attack", 0.0, 1.4)
 	
 	player.look_at(Vector3(door_world_pos.x, player.global_position.y, door_world_pos.z), Vector3.UP)
 	player.scare_flash_light.visible = true
