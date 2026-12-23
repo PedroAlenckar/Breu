@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://3ehsjq7nohtj"
+path="res://.godot/imported/Nome Breu.mp3-3698f9b3dad94f896e41a33414aaa74a.mp3str"
+
+[deps]
+
+source_file="res://assets/sfx/Nome Breu.mp3"
+dest_files=["res://.godot/imported/Nome Breu.mp3-3698f9b3dad94f896e41a33414aaa74a.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

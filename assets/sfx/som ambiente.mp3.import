@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://bvc18vn4n4wnn"
+path="res://.godot/imported/som ambiente.mp3-6d8399f880e2023f02b461681ec554aa.mp3str"
+
+[deps]
+
+source_file="res://assets/sfx/som ambiente.mp3"
+dest_files=["res://.godot/imported/som ambiente.mp3-6d8399f880e2023f02b461681ec554aa.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

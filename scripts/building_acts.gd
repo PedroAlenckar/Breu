@@ -535,7 +535,7 @@ func _build_act1_office_and_hall() -> void:
 	
 	sfx_office_crt = AudioSynth.create_player_3d(crt_box, AudioSynth.make_office_crt_hum(), 2.5, 6.5, "Master", -5.0)
 	sfx_office_crt.play()
-	sfx_office_rain = AudioSynth.create_player_3d(off_win, AudioSynth.make_night_rain_window(), 3.2, 8.5, "Muffled", -1.5)
+	sfx_office_rain = AudioSynth.create_player_3d(off_win, AudioSynth.make_night_rain_window(), 2.6, 7.5, "Muffled", -15.0)
 	sfx_office_rain.play()
 
 # =============================================================================

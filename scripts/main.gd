@@ -76,6 +76,10 @@ var phantom_step_cooldown: float = 28.0
 
 # Global Audio & Ambient Soundscape
 var sfx_ambient_drone: AudioStreamPlayer
+var sfx_rain_ambient: AudioStreamPlayer
+var sfx_title_card: AudioStreamPlayer
+var sfx_occasional_noise: AudioStreamPlayer3D
+var occasional_noise_timer: float = 24.0
 var sfx_bulb_pop: AudioStreamPlayer
 var sfx_jumpscare_sting: AudioStreamPlayer
 var sfx_wake_pant: AudioStreamPlayer
@@ -108,8 +112,8 @@ var sfx_pursuer_breath: AudioStreamPlayer3D
 var sfx_pursuer_scrape: AudioStreamPlayer3D
 var sfx_pursuer_snarl: AudioStreamPlayer3D
 var pursuer_scrape_timer: float = 2.5
-var pursuer_step_stream_l: AudioStreamWAV
-var pursuer_step_stream_r: AudioStreamWAV
+var pursuer_step_stream_l: AudioStream
+var pursuer_step_stream_r: AudioStream
 var pursuer_step_toggle: bool = false
 
 var pursuer_waypoints: Array[Vector3] = []
@@ -671,6 +675,8 @@ func _run_lab_test(code: String, label_name: String, test_id: int) -> void:
 	pursuer_node.visible = false
 	if sfx_pursuer_breath:
 		sfx_pursuer_breath.stop()
+	if sfx_pursuer_step:
+		sfx_pursuer_step.stop()
 	
 	if ui_lab_badge:
 		ui_lab_badge.text = "TESTE [%s] %s   |   [R] Repetir   [F4] Lista" % [code, label_name]
@@ -933,14 +939,26 @@ func _ensure_web_audio_unlocked() -> void:
 	if _web_audio_unlocked:
 		return
 	_web_audio_unlocked = true
-	# Safari iOS / Web browsers suspend Web Audio until the first user gesture.
 	if OS.has_feature("web"):
-		if sfx_ambient_drone:
-			sfx_ambient_drone.stop()
-			sfx_ambient_drone.play()
-		if sfx_darkness_pressure:
-			sfx_darkness_pressure.stop()
-			sfx_darkness_pressure.play()
+		_restart_ambient_loops_after_unlock()
+
+func _restart_ambient_loops_after_unlock() -> void:
+	if sfx_ambient_drone and not sfx_ambient_drone.playing:
+		sfx_ambient_drone.play()
+	if sfx_rain_ambient and not sfx_rain_ambient.playing:
+		sfx_rain_ambient.play()
+	if sfx_darkness_pressure and not sfx_darkness_pressure.playing:
+		sfx_darkness_pressure.play()
+	await get_tree().create_timer(0.25).timeout
+	if sfx_ambient_drone:
+		sfx_ambient_drone.stop()
+		sfx_ambient_drone.play()
+	if sfx_rain_ambient:
+		sfx_rain_ambient.stop()
+		sfx_rain_ambient.play()
+	if sfx_darkness_pressure:
+		sfx_darkness_pressure.stop()
+		sfx_darkness_pressure.play()
 
 func _on_menu_skip_prologue_pressed() -> void:
 	_start_new_run(false, false)
@@ -1010,15 +1028,26 @@ func _build_keypad_ui(parent: Control) -> void:
 	vbox.add_child(close_btn)
 
 func _setup_global_audio() -> void:
-	sfx_ambient_drone = AudioSynth.create_player(self, AudioSynth.make_ambient_building_drone(), "Master", -2.5)
-	sfx_ambient_drone.play()
+	sfx_ambient_drone = AudioSynth.create_player(self, AudioSynth.make_ambient_building_drone(), "Master", -5.0)
+	sfx_rain_ambient = AudioSynth.create_player(self, AudioSynth.make_night_rain_window(), "Muffled", -31.0)
+	if not OS.has_feature("web"):
+		sfx_ambient_drone.play()
+		sfx_rain_ambient.play()
+	var title_stream = AudioSynth.make_title_card_sting()
+	if title_stream:
+		sfx_title_card = AudioSynth.create_player(self, title_stream, "Master", -1.5)
+	var occ_stream = AudioSynth.make_occasional_noise()
+	if occ_stream:
+		sfx_occasional_noise = AudioSynth.create_player_3d(self, occ_stream, 5.0, 24.0, "Muffled", -18.0)
+		sfx_occasional_noise.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
 	sfx_bulb_pop = AudioSynth.create_player(self, AudioSynth.make_bulb_pop(), "Stairwell", 2.0)
 	sfx_jumpscare_sting = AudioSynth.create_player(self, AudioSynth.make_jumpscare_sting(), "Scare", 1.5)
 	sfx_wake_pant = AudioSynth.create_player(self, AudioSynth.make_wake_pant(), "Master", 0.5)
 	sfx_whisper_neck = AudioSynth.create_player(self, AudioSynth.make_whisper_breath(), "Master", 2.5)
 	sfx_heartbeat = AudioSynth.create_player(self, AudioSynth.make_heartbeat_thump(), "Master", -8.0)
 	sfx_darkness_pressure = AudioSynth.create_player(self, AudioSynth.make_darkness_pressure_hum(), "Master", -45.0)
-	sfx_darkness_pressure.play()
+	if not OS.has_feature("web"):
+		sfx_darkness_pressure.play()
 	sfx_distant_building = AudioSynth.create_player(self, AudioSynth.make_distant_thunder(), "Muffled", -1.5)
 	sfx_keypad_beep = AudioSynth.create_player(self, AudioSynth.make_keypad_beep(), "Master", -2.0)
 	sfx_keypad_error = AudioSynth.create_player(self, AudioSynth.make_keypad_error(), "Master", -1.0)
@@ -1047,6 +1076,8 @@ func _start_new_run(play_wake_breath: bool, start_in_prologue: bool = false) -> 
 	pursuer_node.visible = false
 	if sfx_pursuer_breath:
 		sfx_pursuer_breath.stop()
+	if sfx_pursuer_step:
+		sfx_pursuer_step.stop()
 	scare_entity_node.visible = false
 	pursuer_has_triggered_this_run = false
 	pursuer_event_cooldown = randf_range(16.0, 26.0)
@@ -1159,6 +1190,9 @@ func _on_act1_blackout_completed() -> void:
 		sfx_distant_building.play()
 
 func _show_floating_title_card() -> void:
+	if sfx_title_card:
+		sfx_title_card.volume_db = -1.5
+		sfx_title_card.play()
 	if not ui_title_card_label:
 		return
 	ui_title_card_label.modulate.a = 0.0
@@ -1532,6 +1566,16 @@ func _update_ambient_soundscape(delta: float) -> void:
 			elif current_act == GameAct.ACT3_LOBBY_ESCAPE and player.global_position.z > 12.2:
 				target_db_act = -28.0
 			sfx_ambient_drone.volume_db = lerp(sfx_ambient_drone.volume_db, target_db_act, delta * 3.0)
+		if sfx_rain_ambient:
+			var target_rain_act = -31.0
+			if current_act == GameAct.ACT1_PROLOGUE:
+				var off_win_dist = player.global_position.distance_to(Vector3(6.6, 1.3, 11.4))
+				var near_w = clamp(1.0 - (off_win_dist / 6.0), 0.0, 1.0)
+				target_rain_act = lerp(-31.0, -17.5, near_w)
+			elif current_act == GameAct.ACT3_LOBBY_ESCAPE:
+				target_rain_act = -28.0 if player.global_position.z <= 12.2 else -42.0
+			sfx_rain_ambient.bus = "Muffled"
+			sfx_rain_ambient.volume_db = lerp(sfx_rain_ambient.volume_db, target_rain_act, delta * 3.5)
 		if sfx_darkness_pressure:
 			sfx_darkness_pressure.volume_db = lerp(sfx_darkness_pressure.volume_db, -46.0, delta * 4.0)
 		player_was_moving = player.is_moving_now
@@ -1549,8 +1593,30 @@ func _update_ambient_soundscape(delta: float) -> void:
 	
 	if sfx_ambient_drone:
 		sfx_ambient_drone.bus = "Muffled" if closed_in_antecamara else "Master"
-		var target_drone_db = -11.5 if closed_in_antecamara else -2.5
+		var target_drone_db = -14.0 if closed_in_antecamara else -5.5
 		sfx_ambient_drone.volume_db = lerp(sfx_ambient_drone.volume_db, target_drone_db, delta * 4.0)
+	
+	# 1a. Continuous subtle rain everywhere, smoothly swelling louder as you walk near the stairwell window!
+	if sfx_rain_ambient:
+		var target_rain_db = -31.0
+		var near_window_clear = false
+		if closed_in_antecamara:
+			target_rain_db = -38.0
+		elif p_seg:
+			var win_world = p_seg.to_global(Vector3(0.0, -1.6, -8.3))
+			var win_dist = player.global_position.distance_to(win_world)
+			var win_prox = clamp(1.0 - ((win_dist - 1.2) / 5.5), 0.0, 1.0)
+			target_rain_db = lerp(-31.0, -16.0, win_prox * win_prox)
+			near_window_clear = (win_dist < 3.4)
+		sfx_rain_ambient.bus = "Stairwell" if near_window_clear else "Muffled"
+		sfx_rain_ambient.volume_db = lerp(sfx_rain_ambient.volume_db, target_rain_db, delta * 4.0)
+	
+	# 1ab. Rare random occasional eerie noise ("ruidos enventuais.mp3") out of nowhere in the dark shaft!
+	if sfx_occasional_noise and not sfx_occasional_noise.playing:
+		occasional_noise_timer -= delta
+		if occasional_noise_timer <= 0.0:
+			occasional_noise_timer = randf_range(28.0, 52.0)
+			_play_random_occasional_noise_snippet()
 	
 	# 1b. Rare Micro-Event: "Delayed Phantom Footsteps Behind You" when stopping on stairs!
 	phantom_step_cooldown = max(0.0, phantom_step_cooldown - delta)
@@ -1742,6 +1808,24 @@ func _update_interact_prompt() -> void:
 	if touch_controls:
 		touch_controls.update_visual_hints(ui_interact_prompt.text != "", player.is_crouching, door_forced_now)
 
+func _play_random_occasional_noise_snippet() -> void:
+	if not sfx_occasional_noise or not player or is_in_menu or is_dying_or_resetting:
+		return
+	var offset_y = randf_range(-5.5, 5.5)
+	sfx_occasional_noise.global_position = player.global_position + Vector3(randf_range(-2.2, 2.2), offset_y, randf_range(-4.5, 2.5))
+	var max_start = max(0.0, sfx_occasional_noise.stream.get_length() - 9.0)
+	var start_pos = randf_range(0.0, max_start)
+	sfx_occasional_noise.volume_db = -30.0
+	sfx_occasional_noise.play(start_pos)
+	var tw = create_tween()
+	tw.tween_property(sfx_occasional_noise, "volume_db", -5.5, 1.4)
+	tw.tween_interval(randf_range(4.5, 7.5))
+	tw.tween_property(sfx_occasional_noise, "volume_db", -32.0, 1.8)
+	tw.tween_callback(func():
+		if sfx_occasional_noise:
+			sfx_occasional_noise.stop()
+	)
+
 func _trigger_delayed_phantom_steps_behind() -> void:
 	if not player or not sfx_phantom_behind:
 		return
@@ -1758,6 +1842,10 @@ func _trigger_delayed_phantom_steps_behind() -> void:
 	sfx_phantom_behind.global_position = player.global_position + player.global_transform.basis.z.normalized() * 0.85
 	sfx_phantom_behind.pitch_scale = randf_range(0.94, 1.02)
 	sfx_phantom_behind.play()
+	if sfx_phantom_behind.stream is AudioStreamMP3:
+		await get_tree().create_timer(0.85).timeout
+		if sfx_phantom_behind:
+			sfx_phantom_behind.stop()
 
 # =============================================================================
 # PROGRESSIVE AUDIO-DRIVEN PURSUER SYSTEM
@@ -1827,6 +1915,8 @@ func _update_pursuer_state_machine(delta: float) -> void:
 	if not pursuer_active:
 		if sfx_pursuer_breath and sfx_pursuer_breath.playing:
 			sfx_pursuer_breath.stop()
+		if sfx_pursuer_step and sfx_pursuer_step.playing:
+			sfx_pursuer_step.stop()
 		return
 	
 	# Continuous eerie metal-rail claw scrapes while climbing & searching!
@@ -1879,6 +1969,8 @@ func _update_pursuer_state_machine(delta: float) -> void:
 				_finish_pursuer_at_upper_door(pur_floor)
 		
 		PursuerState.CHECKING_DOOR_WINDOW:
+			if sfx_pursuer_step and sfx_pursuer_step.playing:
+				sfx_pursuer_step.stop()
 			# Keep the outside stairwell light SOLIDLY ON so you can clearly see him outside the door window!
 			var target_seg = floors[pursuer_target_floor] as StairwellSegment
 			target_seg.trigger_main_sensor(4.0, true)
@@ -1910,6 +2002,8 @@ func _update_pursuer_state_machine(delta: float) -> void:
 					_begin_pursuer_leaving_upward(pursuer_target_floor)
 		
 		PursuerState.FORCING_DOOR:
+			if sfx_pursuer_step and sfx_pursuer_step.playing:
+				sfx_pursuer_step.stop()
 			# Keep outside stairwell light ON while he forces the door!
 			var target_seg = floors[pursuer_target_floor] as StairwellSegment
 			target_seg.trigger_main_sensor(4.0, true)
@@ -1960,6 +2054,8 @@ func _finish_pursuer_at_upper_door(door_floor: int) -> void:
 	pursuer_node.visible = false
 	if sfx_pursuer_breath:
 		sfx_pursuer_breath.stop()
+	if sfx_pursuer_step:
+		sfx_pursuer_step.stop()
 	pursuer_state = PursuerState.INACTIVE
 	ps1_shader_mat.set_shader_parameter("scare_intensity", 0.0)
 
@@ -1990,23 +2086,23 @@ func _move_pursuer_along_waypoints(delta: float, move_speed: float, step_interva
 		pursuer_leg_l.rotation.x = -swing
 		pursuer_leg_r.rotation.x = swing
 	
-	pursuer_step_timer -= delta
-	if pursuer_step_timer <= 0.0:
-		pursuer_step_timer = step_interval
-		if sfx_pursuer_step:
-			# Alternate left/right shoe samples for natural human cadence
-			pursuer_step_toggle = not pursuer_step_toggle
-			sfx_pursuer_step.stream = pursuer_step_stream_l if pursuer_step_toggle else pursuer_step_stream_r
-			
-			# True distance-based volume & muffled feel: very quiet 2 floors below (-20 dB),
-			# progressively louder as he climbs closer, peaking right outside your door (+1 dB),
-			# then smoothly fading back down as he walks away upward!
-			var p_dist = pursuer_node.global_position.distance_to(player.global_position)
-			var closeness = clamp(1.0 - (p_dist / 19.0), 0.0, 1.0)
-			sfx_pursuer_step.volume_db = lerp(-21.0, 1.5, closeness * closeness)
-			sfx_pursuer_step.bus = "Muffled" if p_dist > 8.5 else "Stairwell"
-			sfx_pursuer_step.pitch_scale = randf_range(0.92, 1.04)
-			sfx_pursuer_step.play()
+	if sfx_pursuer_step:
+		var p_dist = pursuer_node.global_position.distance_to(player.global_position)
+		var closeness = clamp(1.0 - (p_dist / 19.0), 0.0, 1.0)
+		sfx_pursuer_step.volume_db = lerp(-21.0, 1.5, closeness * closeness)
+		sfx_pursuer_step.bus = "Muffled" if p_dist > 8.5 else "Stairwell"
+		if sfx_pursuer_step.stream is AudioStreamMP3:
+			sfx_pursuer_step.pitch_scale = 1.0
+			if not sfx_pursuer_step.playing:
+				sfx_pursuer_step.play()
+		else:
+			pursuer_step_timer -= delta
+			if pursuer_step_timer <= 0.0:
+				pursuer_step_timer = step_interval
+				pursuer_step_toggle = not pursuer_step_toggle
+				sfx_pursuer_step.stream = pursuer_step_stream_l if pursuer_step_toggle else pursuer_step_stream_r
+				sfx_pursuer_step.pitch_scale = randf_range(0.92, 1.04)
+				sfx_pursuer_step.play()
 
 # =============================================================================
 # 3D JUMPSCARE SEQUENCES (OPTION A: ZERO DEATH TEXT -> BLACKOUT -> WAKE PANTING)
@@ -2021,6 +2117,8 @@ func _on_haunting_ignored_kill(floor_num: int) -> void:
 	pursuer_node.visible = false
 	if sfx_pursuer_breath:
 		sfx_pursuer_breath.stop()
+	if sfx_pursuer_step:
+		sfx_pursuer_step.stop()
 	
 	# 1. Sudden bulb POP + pitch black silence ("O Segundo de Pavor")
 	if floors.has(floor_num):

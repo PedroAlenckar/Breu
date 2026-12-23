@@ -61,15 +61,17 @@ static func setup_audio_buses() -> void:
 		dist.drive = 0.38
 		AudioServer.add_bus_effect(idx, dist)
 
-static func create_player(parent: Node, stream: AudioStreamWAV, bus: String = "Master", volume_db: float = 0.0) -> AudioStreamPlayer:
+static func create_player(parent: Node, stream: AudioStream, bus: String = "Master", volume_db: float = 0.0) -> AudioStreamPlayer:
 	var p = AudioStreamPlayer.new()
 	p.stream = stream
 	p.bus = bus
 	p.volume_db = volume_db
+	if OS.has_feature("web"):
+		p.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	parent.add_child(p)
 	return p
 
-static func create_player_3d(parent: Node3D, stream: AudioStreamWAV, unit_size: float = 6.0, max_dist: float = 20.0, bus: String = "Stairwell", volume_db: float = 0.0) -> AudioStreamPlayer3D:
+static func create_player_3d(parent: Node3D, stream: AudioStream, unit_size: float = 6.0, max_dist: float = 20.0, bus: String = "Stairwell", volume_db: float = 0.0) -> AudioStreamPlayer3D:
 	var p = AudioStreamPlayer3D.new()
 	p.stream = stream
 	p.unit_size = unit_size
@@ -77,8 +79,27 @@ static func create_player_3d(parent: Node3D, stream: AudioStreamWAV, unit_size: 
 	p.bus = bus
 	p.volume_db = volume_db
 	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	if OS.has_feature("web"):
+		p.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	parent.add_child(p)
 	return p
+
+static func load_sfx_mp3(filename: String, looped: bool = false) -> AudioStream:
+	var key = "mp3_" + filename + ("_loop" if looped else "")
+	if _stream_cache.has(key):
+		return _stream_cache[key]
+	var path = "res://assets/sfx/" + filename
+	if ResourceLoader.exists(path):
+		var loaded = load(path)
+		if loaded is AudioStreamMP3:
+			var dup = loaded.duplicate() as AudioStreamMP3
+			dup.loop = looped
+			_stream_cache[key] = dup
+			return dup
+		elif loaded is AudioStream:
+			_stream_cache[key] = loaded
+			return loaded
+	return null
 
 static func _get_or_make(key: String, builder: Callable) -> AudioStreamWAV:
 	if _stream_cache.has(key):
@@ -98,7 +119,10 @@ static func _make_wav(data: PackedByteArray, looped: bool = false) -> AudioStrea
 	wav.data = data
 	return wav
 
-static func make_ambient_building_drone() -> AudioStreamWAV:
+static func make_ambient_building_drone() -> AudioStream:
+	var mp3 = load_sfx_mp3("som ambiente.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("ambient_drone", func():
 		var duration = 3.0
 		var samples = int(SAMPLE_RATE * duration)
@@ -155,7 +179,10 @@ static func make_fluorescent_hum() -> AudioStreamWAV:
 		return _make_wav(data, true)
 	)
 
-static func make_footstep() -> AudioStreamWAV:
+static func make_footstep() -> AudioStream:
+	var mp3 = load_sfx_mp3("passos lentos.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("footstep_concrete_v2", func():
 		# Crisp, dry human sneaker/shoe step on concrete (short ~95ms, soft heel roll + dry sole grit, zero metallic boom)
 		var duration = 0.11
@@ -188,7 +215,10 @@ static func make_footstep() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_pursuer_single_step() -> AudioStreamWAV:
+static func make_pursuer_single_step() -> AudioStream:
+	var mp3 = load_sfx_mp3("Perseguidor passos.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("pursuer_step_human_l", func():
 		# Realistic heavy human dress-shoe / leather-boot step on concrete stairs
 		# Dry, crisp heel tap + leather scuff, NO giant iron-hammer bass boom!
@@ -222,7 +252,10 @@ static func make_pursuer_single_step() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_pursuer_step_alt() -> AudioStreamWAV:
+static func make_pursuer_step_alt() -> AudioStream:
+	var mp3 = load_sfx_mp3("Perseguidor passos.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("pursuer_step_human_r", func():
 		# Subtle right-foot variation so walking up stairs sounds organically human (left-right cadence)
 		var duration = 0.13
@@ -254,7 +287,28 @@ static func make_pursuer_step_alt() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_door_creak_and_latch() -> AudioStreamWAV:
+static func make_door_open_sfx() -> AudioStream:
+	var mp3 = load_sfx_mp3("abrindo porta.mp3", false)
+	if mp3:
+		return mp3
+	return make_door_creak_and_latch()
+
+static func make_door_close_sfx() -> AudioStream:
+	var mp3 = load_sfx_mp3("fechando porta.mp3", false)
+	if mp3:
+		return mp3
+	return make_door_creak_and_latch()
+
+static func make_title_card_sting() -> AudioStream:
+	return load_sfx_mp3("Nome Breu.mp3", false)
+
+static func make_occasional_noise() -> AudioStream:
+	return load_sfx_mp3("ruidos enventuais.mp3", false)
+
+static func make_door_creak_and_latch() -> AudioStream:
+	var mp3 = load_sfx_mp3("abrindo porta.mp3", false)
+	if mp3:
+		return mp3
 	return _get_or_make("door_open_close_real", func():
 		# Realistic heavy steel fire-door latch click + damped frame thump (NO sci-fi sine whistle!)
 		var duration = 0.42
@@ -568,7 +622,10 @@ static func make_whisper_breath() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_jumpscare_sting() -> AudioStreamWAV:
+static func make_jumpscare_sting() -> AudioStream:
+	var mp3 = load_sfx_mp3("morte som.mp3", false)
+	if mp3:
+		return mp3
 	return _get_or_make("jumpscare_sting", func():
 		var duration = 1.05
 		var samples = int(SAMPLE_RATE * duration)
@@ -594,7 +651,10 @@ static func make_jumpscare_sting() -> AudioStreamWAV:
 # =============================================================================
 # AMBIENT SOUNDSCAPE (Rain outside windows, water drips, pipe settles, heartbeat)
 # =============================================================================
-static func make_night_rain_window() -> AudioStreamWAV:
+static func make_night_rain_window() -> AudioStream:
+	var mp3 = load_sfx_mp3("som de chuva.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("ambient_night_rain", func():
 		# Soft, continuous muffled night rain & wind outside the stairwell windows (looped)
 		var duration = 3.5
@@ -690,7 +750,10 @@ static func make_heartbeat_thump() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_distant_thunder() -> AudioStreamWAV:
+static func make_distant_thunder() -> AudioStream:
+	var mp3 = load_sfx_mp3("trovao.mp3", false)
+	if mp3:
+		return mp3
 	return _get_or_make("ambient_distant_thunder", func():
 		# Deep, rolling distant thunder rumble muffled through thick concrete walls
 		var duration = 4.2
@@ -1057,7 +1120,10 @@ static func make_radio_static() -> AudioStreamWAV:
 		return _make_wav(data, true)
 	)
 
-static func make_open_street_rain() -> AudioStreamWAV:
+static func make_open_street_rain() -> AudioStream:
+	var mp3 = load_sfx_mp3("som de chuva.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("open_street_rain", func():
 		# Crisp, wide, atmospheric open-air night rain pouring on wet asphalt outside the building (looped)
 		var duration = 3.5
@@ -1139,7 +1205,10 @@ static func make_metal_knock() -> AudioStreamWAV:
 		return _make_wav(data)
 	)
 
-static func make_pursuer_guttural_breath() -> AudioStreamWAV:
+static func make_pursuer_guttural_breath() -> AudioStream:
+	var mp3 = load_sfx_mp3("respiracao perseguidor.mp3", true)
+	if mp3:
+		return mp3
 	return _get_or_make("pursuer_guttural_breath", func():
 		# Wet, ragged, hollow rasping breath emanating continuously from the Pursuer (looped 3D)
 		var duration = 2.8

@@ -114,6 +114,8 @@ func _physics_process(delta: float) -> void:
 	
 	if controls_locked:
 		velocity = Vector3.ZERO
+		if sfx_step and sfx_step.stream is AudioStreamMP3 and sfx_step.playing:
+			sfx_step.stop()
 		return
 	
 	if not is_on_floor():
@@ -156,14 +158,22 @@ func _physics_process(delta: float) -> void:
 		camera.position.y = sin(bob_time) * bob_amp
 		camera.position.x = cos(bob_time * 0.5) * (bob_amp * 0.55)
 		
-		step_accum += delta * speed
-		if step_accum >= 1.38:
-			step_accum = 0.0
-			if sfx_step:
-				sfx_step.volume_db = -12.0 if is_crouching else -4.5
-				sfx_step.pitch_scale = randf_range(0.88, 1.08)
+		if sfx_step and sfx_step.stream is AudioStreamMP3:
+			sfx_step.volume_db = -14.0 if is_crouching else (-3.5 if speed >= SPRINT_SPEED - 0.1 else -6.0)
+			sfx_step.pitch_scale = 0.78 if is_crouching else (1.35 if speed >= SPRINT_SPEED - 0.1 else 1.0)
+			if not sfx_step.playing:
 				sfx_step.play()
+		else:
+			step_accum += delta * speed
+			if step_accum >= 1.38:
+				step_accum = 0.0
+				if sfx_step:
+					sfx_step.volume_db = -12.0 if is_crouching else -4.5
+					sfx_step.pitch_scale = randf_range(0.88, 1.08)
+					sfx_step.play()
 	else:
+		if sfx_step and sfx_step.stream is AudioStreamMP3 and sfx_step.playing:
+			sfx_step.stop()
 		velocity.x = move_toward(velocity.x, 0.0, speed * 10.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, speed * 10.0 * delta)
 		camera.position.y = lerp(camera.position.y, 0.0, delta * 8.0)

@@ -55,6 +55,7 @@ var sfx_hum_main: AudioStreamPlayer3D
 var sfx_click_mid: AudioStreamPlayer3D
 var sfx_hum_mid: AudioStreamPlayer3D
 var sfx_door_bang: AudioStreamPlayer3D
+var sfx_door_open: AudioStreamPlayer3D
 var sfx_door_creak_shut: AudioStreamPlayer3D
 var sfx_door_slam_heavy: AudioStreamPlayer3D
 var sfx_door_force_push: AudioStreamPlayer3D
@@ -512,9 +513,9 @@ func unlock_ground_floor_exit() -> void:
 		return
 	is_fire_door_open = true
 	fire_door_target_angle = deg_to_rad(-82.0)
-	if sfx_door_creak_shut:
-		sfx_door_creak_shut.pitch_scale = 1.05
-		sfx_door_creak_shut.play()
+	if sfx_door_open:
+		sfx_door_open.pitch_scale = 1.02
+		sfx_door_open.play()
 
 func can_interact_with_top_hall_door(player: PlayerController) -> bool:
 	if not player or not is_top_floor:
@@ -530,8 +531,11 @@ func toggle_top_hall_door() -> bool:
 		return false
 	is_top_hall_door_open = not is_top_hall_door_open
 	top_hall_door_target_angle = deg_to_rad(82.0) if is_top_hall_door_open else 0.0
-	if sfx_door_creak_shut:
-		sfx_door_creak_shut.pitch_scale = 1.04 if is_top_hall_door_open else 0.94
+	if is_top_hall_door_open and sfx_door_open:
+		sfx_door_open.pitch_scale = 1.0
+		sfx_door_open.play()
+	elif not is_top_hall_door_open and sfx_door_creak_shut:
+		sfx_door_creak_shut.pitch_scale = 1.0
 		sfx_door_creak_shut.play()
 	return true
 
@@ -582,15 +586,15 @@ func toggle_fire_door(player_is_crouching: bool = false) -> bool:
 		
 		is_fire_door_open = true
 		fire_door_target_angle = deg_to_rad(-82.0)
-		if sfx_door_creak_shut:
-			sfx_door_creak_shut.pitch_scale = 1.08
-			sfx_door_creak_shut.play()
+		if sfx_door_open:
+			sfx_door_open.pitch_scale = 1.02
+			sfx_door_open.play()
 		return true
 	else:
 		is_fire_door_open = false
 		fire_door_target_angle = 0.0
 		if sfx_door_creak_shut:
-			sfx_door_creak_shut.pitch_scale = 0.94
+			sfx_door_creak_shut.pitch_scale = 0.98
 			sfx_door_creak_shut.play()
 		
 		var player = get_tree().get_first_node_in_group("player") as Node3D
@@ -1106,7 +1110,8 @@ func _build_lights_and_sensors() -> void:
 	sfx_click_main = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_relay_click(), 6.5, 24.0, "Stairwell", 0.0)
 	sfx_hum_main = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_fluorescent_hum(), 3.0, 9.0, "Master", -4.0)
 	sfx_door_bang = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_door_bang(), 9.0, 24.0, "Stairwell", 1.0)
-	sfx_door_creak_shut = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_door_creak_and_latch(), 8.0, 20.0, "Stairwell", 0.0)
+	sfx_door_open = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_door_open_sfx(), 8.0, 20.0, "Stairwell", 0.0)
+	sfx_door_creak_shut = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_door_close_sfx(), 8.0, 20.0, "Stairwell", 0.0)
 	sfx_door_slam_heavy = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_distant_door_slam(), 14.0, 38.0, "Stairwell", 3.5)
 	sfx_door_force_push = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_door_force_push(), 8.0, 18.0, "Stairwell", 2.0)
 	sfx_glass_tap_door = AudioSynth.create_player_3d(main_fixture, AudioSynth.make_glass_tap(), 7.0, 16.0, "Stairwell", 0.0)
@@ -1151,7 +1156,7 @@ func _build_lights_and_sensors() -> void:
 	var win_rain_anchor = Node3D.new()
 	win_rain_anchor.position = Vector3(-0.95, -0.85, -8.75)
 	add_child(win_rain_anchor)
-	var sfx_win_rain = AudioSynth.create_player_3d(win_rain_anchor, AudioSynth.make_night_rain_window(), 3.8, 11.5, "Muffled", 0.5)
+	var sfx_win_rain = AudioSynth.create_player_3d(win_rain_anchor, AudioSynth.make_night_rain_window(), 2.8, 9.5, "Muffled", -14.0)
 	sfx_win_rain.play()
 	sfx_short_circuit = AudioSynth.create_player_3d(mid_fixture, AudioSynth.make_short_circuit_spark(), 7.0, 18.0, "Stairwell", 1.5)
 	

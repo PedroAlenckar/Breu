@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://bmwgj73ixnrqm"
+path="res://.godot/imported/som de chuva.mp3-82b7b19ab6c856cba6dbcb6e9f2ae218.mp3str"
+
+[deps]
+
+source_file="res://assets/sfx/som de chuva.mp3"
+dest_files=["res://.godot/imported/som de chuva.mp3-82b7b19ab6c856cba6dbcb6e9f2ae218.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
